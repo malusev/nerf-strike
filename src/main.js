@@ -13,16 +13,61 @@ function initAudio() {
 // Progressive join flow state & nodes
 let selectedTeam = null;
 let selectedShape = 'titan';
+let selectedMap = 'snow';
 
+const lobbyStep0 = document.getElementById('lobby-step-0');
 const lobbyStep1 = document.getElementById('lobby-step-1');
 const lobbyStep2 = document.getElementById('lobby-step-2');
 const lobbyContainer = document.querySelector('.lobby-container');
 
+const mapCards = document.querySelectorAll('.map-card');
+const mapConfirmBtn = document.getElementById('map-confirm-btn');
+const teamsBackBtn = document.getElementById('teams-back-btn');
+
 const btnEng = document.querySelector('.eng-btn');
 const btnMgr = document.querySelector('.mgr-btn');
-const btnBack = document.querySelector('.back-btn');
-const btnConfirm = document.querySelector('.confirm-btn');
+const shapeBackBtn = document.getElementById('shape-back-btn');
+const shapeConfirmBtn = document.getElementById('shape-confirm-btn');
 const usernameInput = document.getElementById('username-input');
+
+// Bind Map selection card clicks (Step 0)
+mapCards.forEach(card => {
+  card.addEventListener('click', () => {
+    mapCards.forEach(c => c.classList.remove('active'));
+    card.classList.add('active');
+    selectedMap = card.getAttribute('data-map') || 'snow';
+  });
+});
+
+// Bind Map Confirm button (Step 0)
+if (mapConfirmBtn) {
+  mapConfirmBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    initAudio();
+
+    // Trigger map selection on the server so everyone shifts map context
+    if (game.network && game.network.socket) {
+      game.network.socket.emit('selectMap', { map: selectedMap });
+    }
+
+    // Go to step 1
+    if (lobbyStep0 && lobbyStep1) {
+      lobbyStep0.classList.remove('active');
+      lobbyStep1.classList.add('active');
+    }
+  });
+}
+
+// Bind Team Back button (Step 1)
+if (teamsBackBtn) {
+  teamsBackBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (lobbyStep0 && lobbyStep1) {
+      lobbyStep1.classList.remove('active');
+      lobbyStep0.classList.add('active');
+    }
+  });
+}
 
 // Bind team selection buttons (Step 1)
 if (btnEng && btnMgr) {
@@ -61,9 +106,9 @@ if (btnEng && btnMgr) {
   });
 }
 
-// Bind back button (Step 2)
-if (btnBack) {
-  btnBack.addEventListener('click', (e) => {
+// Bind back button (Step 2 to Step 1)
+if (shapeBackBtn) {
+  shapeBackBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     selectedTeam = null;
     
@@ -77,9 +122,9 @@ if (btnBack) {
   });
 }
 
-// Bind confirm join button (Step 2)
-if (btnConfirm) {
-  btnConfirm.addEventListener('click', (e) => {
+// Bind confirm join button (Step 2 ENTER BATTLE)
+if (shapeConfirmBtn) {
+  shapeConfirmBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!selectedTeam) return;
     
@@ -98,6 +143,30 @@ shapeCards.forEach(card => {
   });
 });
 
+// Bind Switch Mid-game Team/Map Lobby button
+const btnSwitchLobby = document.getElementById('btn-switch-lobby');
+if (btnSwitchLobby) {
+  btnSwitchLobby.addEventListener('click', (e) => {
+    e.stopPropagation();
+    
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+
+    // Hide HUD and overlay screen via active classes
+    const hud = document.getElementById('hud');
+    if (hud) hud.classList.remove('active');
+
+    const lobby = document.getElementById('lobby-screen');
+    if (lobby) lobby.classList.add('active');
+
+    // Show step 0
+    if (lobbyStep0) lobbyStep0.classList.add('active');
+    if (lobbyStep1) lobbyStep1.classList.remove('active');
+    if (lobbyStep2) lobbyStep2.classList.remove('active');
+  });
+}
+
 // Initialize audio context on first screen tap just in case
 document.addEventListener('click', () => {
   initAudio();
@@ -106,8 +175,8 @@ document.addEventListener('click', () => {
 // Prevent spacebar scrolling or standard key interventions during gameplay
 window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
-    // If pointer is locked (playing), prevent default scrolling behaviors
-    if (document.pointerLockElement === game.canvas) {
+    // If pointer is locked (playing) and not chatting, prevent default scrolling behaviors
+    if (document.pointerLockElement === game.canvas && document.activeElement !== document.getElementById('hud-chat-input')) {
       e.preventDefault();
     }
   }
