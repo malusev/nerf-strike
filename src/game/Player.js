@@ -24,6 +24,7 @@ export class PlayerController {
     this.speedSprint = 11.0;
     this.gravity = 24.0; // Acceleration downwards
     this.jumpStrength = 9.5;
+    this.mapSize = 60; // Dynamic map size boundary limit
     
     this.isOnGround = false;
     this.health = 100;
@@ -107,10 +108,12 @@ export class PlayerController {
   setupKeyListeners() {
     window.addEventListener('keydown', (e) => {
       if (!this.isLocked || this.isDead) return;
+      if (document.activeElement === document.getElementById('hud-chat-input')) return;
       this.handleKey(e.code, true);
     });
 
     window.addEventListener('keyup', (e) => {
+      if (document.activeElement === document.getElementById('hud-chat-input')) return;
       this.handleKey(e.code, false);
     });
   }
@@ -171,7 +174,8 @@ export class PlayerController {
     }
 
     // Border limit check
-    if (Math.abs(testPos.x) > 29.2 || Math.abs(testPos.z) > 29.2) {
+    const maxB = (this.mapSize / 2) - 0.8;
+    if (Math.abs(testPos.x) > maxB || Math.abs(testPos.z) > maxB) {
       return { name: 'Boundary Border' };
     }
 
@@ -307,5 +311,21 @@ export class PlayerController {
     this.camera.rotation.set(0, 0, 0); // clear
     this.camera.rotation.y = this.rotation.y; // horizontal yaw
     this.camera.rotation.x = this.rotation.x; // vertical pitch
+  }
+
+  setMapPhysics(mapName) {
+    if (mapName === 'space') {
+      this.gravity = 12.0;       // Floatier space physics!
+      this.jumpStrength = 7.0;    // Balanced lower gravity jump
+      this.mapSize = 80;
+    } else if (mapName === 'desert') {
+      this.gravity = 28.0;       // Stronger gravity feel
+      this.jumpStrength = 10.0;
+      this.mapSize = 70;
+    } else { // 'snow'
+      this.gravity = 24.0;
+      this.jumpStrength = 9.5;
+      this.mapSize = 60;
+    }
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Map.js - 3D Snowy Arena Generation (Three.js)
- * Builds snow-covered ground, obstacles, stylized pine trees, and a falling snow particle system.
+ * Map.js - Dynamic 3D Environment Generation (Three.js)
+ * Builds different maps: Snow Arena, Desert Dust II, and Quake Space Arena.
  */
 
 import * as THREE from 'https://esm.sh/three@0.160.0';
@@ -8,15 +8,52 @@ import * as THREE from 'https://esm.sh/three@0.160.0';
 export class GameMap {
   constructor(scene) {
     this.scene = scene;
+    
+    // Root group for all map-specific objects
+    this.mapGroup = new THREE.Group();
+    this.scene.add(this.mapGroup);
+
     this.obstaclesMeshes = [];
     this.snowParticles = null;
     this.snowGeom = null;
-    this.snowCount = 1500;
-    this.snowRange = 60; // size of the snow boundary
+    this.snowCount = 1200;
+    this.snowRange = 60;
+    this.snowSpeeds = [];
 
-    this.init();
+    this.starParticles = null;
+    this.starGeom = null;
+    this.starCount = 1000;
+    
+    this.activeMapName = 'snow';
+
+    // Textures cash to avoid leaking memory
+    this.textures = {};
   }
 
+  // Parse custom hex colors
+  parseHexColor(colorVal) {
+    if (typeof colorVal === 'number') {
+      return {
+        r: (colorVal >> 16) & 255,
+        g: (colorVal >> 8) & 255,
+        b: colorVal & 255
+      };
+    }
+    let hex = colorVal.toString();
+    if (hex.startsWith('#')) hex = hex.slice(1);
+    if (hex.length === 3) hex = hex.split('').map(x => x + x).join('');
+    if (hex.length === 6) {
+      const num = parseInt(hex, 16);
+      return {
+        r: (num >> 16) & 255,
+        g: (num >> 8) & 255,
+        b: num & 255
+      };
+    }
+    return null;
+  }
+
+  // Generate dynamic canvas noise texture
   generateNoiseTexture(color1Str, color2Str, width = 256, height = 256, noiseAmt = 12) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -61,51 +98,26 @@ export class GameMap {
     return texture;
   }
 
-  parseHexColor(colorVal) {
-    if (typeof colorVal === 'number') {
-      return {
-        r: (colorVal >> 16) & 255,
-        g: (colorVal >> 8) & 255,
-        b: colorVal & 255
-      };
-    }
-    let hex = colorVal.toString();
-    if (hex.startsWith('#')) hex = hex.slice(1);
-    if (hex.length === 3) hex = hex.split('').map(x => x + x).join('');
-    if (hex.length === 6) {
-      const num = parseInt(hex, 16);
-      return {
-        r: (num >> 16) & 255,
-        g: (num >> 8) & 255,
-        b: num & 255
-      };
-    }
-    return null;
-  }
-
+  // Generates CS-style wood planks
   generateWoodTexture() {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
 
-    // Fill base warm orange-brown wood
     ctx.fillStyle = '#c25e00';
     ctx.fillRect(0, 0, 256, 256);
 
-    // Draw vertical planks dividers
     ctx.fillStyle = '#9e4600';
     for (let i = 0; i < 256; i += 64) {
       ctx.fillRect(i, 0, 4, 256);
     }
 
-    // Add wood grain noise
     const imgData = ctx.getImageData(0, 0, 256, 256);
     const data = imgData.data;
     for (let i = 0; i < data.length; i += 4) {
       const x = (i / 4) % 256;
       const y = Math.floor((i / 4) / 256);
-      
       const grain = Math.sin(x * 0.1 + Math.cos(y * 0.2) * 5) * 12 + (Math.random() - 0.5) * 6;
       data[i] = Math.min(255, Math.max(0, data[i] + grain));
       data[i+1] = Math.min(255, Math.max(0, data[i+1] + grain * 0.7));
@@ -119,298 +131,454 @@ export class GameMap {
     return texture;
   }
 
-  init() {
-    this.createEnvironment();
-    this.createGround();
-    this.createObstacles();
-    this.createScenery();
-    this.createSnowStorm();
+  // Generates futuristic space neon grid canvas texture
+  generateSpaceGridTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+
+    // Translucent black base
+    ctx.fillStyle = '#060214';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Neon grid border line
+    ctx.strokeStyle = '#bc00ff';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(0, 0, 128, 128);
+
+    // Thin inner cyan lines
+    ctx.strokeStyle = '#00f6ff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(32, 32, 64, 64);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    return texture;
   }
 
-  // Set scene-wide fog and background colors for a premium winter feel
-  createEnvironment() {
-    const skyColor = 0xb5c4df; // Elegant winter sky blue-grey
-    this.scene.background = new THREE.Color(skyColor);
-    
-    // Smooth Exp2 fog creates depth and weather haze
-    this.scene.fog = new THREE.FogExp2(skyColor, 0.028);
+  // --- REBUILD AND DISPOSAL PIPELINE ---
+  disposeGroup(group) {
+    if (!group) return;
+    group.traverse(child => {
+      if (child.isMesh) {
+        if (child.geometry) child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          child.material.forEach(m => m.dispose());
+        } else if (child.material) {
+          child.material.dispose();
+        }
+      }
+    });
+    this.scene.remove(group);
+  }
 
-    // Ambient light - soft cool blue
-    const ambientLight = new THREE.AmbientLight(0xd9e3f0, 0.6);
-    this.scene.add(ambientLight);
+  rebuildMap(mapName, obstaclesList) {
+    this.activeMapName = mapName || 'snow';
 
-    // Directional light - warm sun ray casting shadows
-    const sunLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    sunLight.position.set(30, 40, -10);
+    // Dispose old elements
+    if (this.mapGroup) {
+      this.disposeGroup(this.mapGroup);
+    }
+
+    // Allocate new group
+    this.mapGroup = new THREE.Group();
+    this.scene.add(this.mapGroup);
+
+    this.obstaclesMeshes = [];
+    this.snowParticles = null;
+    this.snowGeom = null;
+    this.starParticles = null;
+    this.starGeom = null;
+
+    // 1. Build Atmosphere
+    this.buildEnvironment(this.activeMapName);
+
+    // 2. Ground
+    this.buildGround(this.activeMapName);
+
+    // 3. Obstacles
+    if (obstaclesList && obstaclesList.length > 0) {
+      this.buildObstacles(obstaclesList, this.activeMapName);
+    }
+
+    // 4. Scenery Trees/Cacti/Cores
+    this.buildScenery(this.activeMapName);
+
+    // 5. Sky Weather / Starfields
+    if (this.activeMapName === 'snow') {
+      this.buildSnowStorm();
+    } else if (this.activeMapName === 'space') {
+      this.buildSpaceSkybox();
+    }
+  }
+
+  // --- ENVIRONMENT / ATMOSPHERE CREATION ---
+  buildEnvironment(mapName) {
+    let skyColor, ambientIntensity, sunColor, sunIntensity;
+
+    if (mapName === 'snow') {
+      skyColor = 0xb5c4df;
+      ambientIntensity = 0.65;
+      sunColor = 0xffffff;
+      sunIntensity = 0.8;
+      
+      this.scene.background = new THREE.Color(skyColor);
+      this.scene.fog = new THREE.FogExp2(skyColor, 0.028);
+
+    } else if (mapName === 'desert') {
+      skyColor = 0xdeb887; // desert sand beige
+      ambientIntensity = 0.75;
+      sunColor = 0xffeab3; // yellowish strong sunlight
+      sunIntensity = 1.0;
+
+      this.scene.background = new THREE.Color(skyColor);
+      this.scene.fog = new THREE.FogExp2(skyColor, 0.024);
+
+    } else if (mapName === 'space') {
+      skyColor = 0x010006; // black space background
+      ambientIntensity = 0.35;
+      sunColor = 0xbb80ff; // magenta cosmic rays
+      sunIntensity = 0.4;
+
+      this.scene.background = new THREE.Color(skyColor);
+      this.scene.fog = null; // pure vacuum has no fog!
+    }
+
+    // Add Ambient Light to group
+    const ambientLight = new THREE.AmbientLight(skyColor, ambientIntensity);
+    this.mapGroup.add(ambientLight);
+
+    // Add Primary Directional Light
+    const sunLight = new THREE.DirectionalLight(sunColor, sunIntensity);
+    sunLight.position.set(25, 45, -15);
     sunLight.castShadow = true;
     
-    // Shadow properties
     sunLight.shadow.mapSize.width = 1024;
     sunLight.shadow.mapSize.height = 1024;
     sunLight.shadow.camera.near = 0.5;
     sunLight.shadow.camera.far = 150;
     
-    const d = 40;
+    const d = 50;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.bias = -0.0004;
 
-    this.scene.add(sunLight);
+    this.mapGroup.add(sunLight);
+
+    // Space Map specific cosmic spot glows
+    if (mapName === 'space') {
+      const cosmicSpot = new THREE.PointLight(0x00f0ff, 2.5, 45);
+      cosmicSpot.position.set(0, 10, 0);
+      this.mapGroup.add(cosmicSpot);
+
+      const cosmicSpot2 = new THREE.PointLight(0xff00d2, 1.8, 40);
+      cosmicSpot2.position.set(-20, 8, 20);
+      this.mapGroup.add(cosmicSpot2);
+    }
   }
 
-  // Create snowy ground with simple bumpiness
-  createGround() {
-    const size = 62;
-    const geometry = new THREE.PlaneGeometry(size, size, 32, 32);
-    
-    // Add displacement-like bumpiness to ground vertex coordinates
-    const pos = geometry.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      // Generate some nice snow dunes using sine waves
-      const zOffset = Math.sin(vx * 0.15) * Math.cos(vy * 0.15) * 0.15 + Math.sin(vx * 0.05) * 0.12;
-      pos.setZ(i, zOffset);
+  // --- GROUND VISUALS ---
+  buildGround(mapName) {
+    let size, geometry, material;
+
+    if (mapName === 'snow') {
+      size = 62;
+      geometry = new THREE.PlaneGeometry(size, size, 24, 24);
+      
+      const pos = geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        const zOffset = Math.sin(vx * 0.15) * Math.cos(vy * 0.15) * 0.15 + Math.sin(vx * 0.05) * 0.12;
+        pos.setZ(i, zOffset);
+      }
+      geometry.computeVertexNormals();
+
+      const snowNoise = this.generateNoiseTexture('#ffffff', '#e2e7f3', 512, 512, 8);
+      snowNoise.repeat.set(16, 16);
+
+      material = new THREE.MeshStandardMaterial({
+        color: 0xf5f7fb,
+        roughness: 0.8,
+        bumpMap: snowNoise,
+        bumpScale: 0.02,
+        flatShading: true
+      });
+
+    } else if (mapName === 'desert') {
+      size = 72;
+      geometry = new THREE.PlaneGeometry(size, size, 32, 32);
+
+      const pos = geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vy = pos.getY(i);
+        // Sand dunes wavy bumps
+        const zOffset = Math.sin(vx * 0.08) * Math.cos(vy * 0.08) * 0.45 + Math.cos(vx * 0.03) * 0.2;
+        pos.setZ(i, zOffset);
+      }
+      geometry.computeVertexNormals();
+
+      const sandNoise = this.generateNoiseTexture('#dfb07a', '#c3955d', 512, 512, 16);
+      sandNoise.repeat.set(12, 12);
+
+      material = new THREE.MeshStandardMaterial({
+        color: 0xdeb887,
+        roughness: 0.95,
+        bumpMap: sandNoise,
+        bumpScale: 0.04,
+        flatShading: true
+      });
+
+    } else if (mapName === 'space') {
+      size = 82;
+      geometry = new THREE.PlaneGeometry(size, size, 1, 1);
+      
+      const neonGrid = this.generateSpaceGridTexture();
+      neonGrid.repeat.set(24, 24);
+
+      material = new THREE.MeshStandardMaterial({
+        color: 0x0b061e,
+        roughness: 0.15,
+        metalness: 0.9,
+        map: neonGrid,
+        emissive: 0x1d083c,
+        emissiveIntensity: 0.5
+      });
     }
-    geometry.computeVertexNormals();
-
-    // Semi-gloss white snow material with micro-bump noise
-    const snowNoise = this.generateNoiseTexture('#ffffff', '#e2e7f3', 512, 512, 8);
-    snowNoise.repeat.set(16, 16);
-
-    const material = new THREE.MeshStandardMaterial({
-      color: 0xf5f7fb,
-      roughness: 0.75,
-      metalness: 0.05,
-      bumpMap: snowNoise,
-      bumpScale: 0.025,
-      flatShading: true // Gives a lovely low-poly winter landscape look
-    });
 
     const ground = new THREE.Mesh(geometry, material);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
-    this.scene.add(ground);
+    this.mapGroup.add(ground);
   }
 
-  // Create stylized obstacle meshes that correspond exactly to server's bounding boxes
-  createObstacles() {
-    // List of obstacles matching server structure
-    const obstacleSpecs = [
-      // Symmetrical central server core / room
-      { min: { x: -3, y: 0, z: -3 }, max: { x: 3, y: 6, z: 3 }, type: 'core' },
-      { min: { x: -10, y: 0, z: -2 }, max: { x: -5, y: 4, z: 2 }, type: 'server' },
-      { min: { x: 5, y: 0, z: -2 }, max: { x: 10, y: 4, z: 2 }, type: 'server' },
-
-      // Stacks / filing cabinets
-      { min: { x: -16, y: 0, z: -16 }, max: { x: -12, y: 3, z: -12 }, type: 'cabinet' },
-      { min: { x: 12, y: 0, z: -16 }, max: { x: 16, y: 3, z: -12 }, type: 'board' },
-      { min: { x: -16, y: 0, z: 12 }, max: { x: -12, y: 3, z: 16 }, type: 'server' },
-      { min: { x: 12, y: 0, z: 12 }, max: { x: 16, y: 3, z: 16 }, type: 'hardware' },
-
-      // Midfield defensive walls
-      { min: { x: -4, y: 0, z: -14 }, max: { x: 4, y: 2.5, z: -12.5 }, type: 'barrier' },
-      { min: { x: -4, y: 0, z: 12.5 }, max: { x: 4, y: 2.5, z: 14 }, type: 'barrier' },
-
-      // Flank pillars
-      { min: { x: -22, y: 0, z: -4 }, max: { x: -19, y: 5, z: 4 }, type: 'pillar' },
-      { min: { x: 19, y: 0, z: -4 }, max: { x: 22, y: 5, z: 4 }, type: 'pillar' },
-
-      // Boundary walls
-      { min: { x: -31, y: 0, z: 30 }, max: { x: 31, y: 10, z: 31 }, type: 'wall' },
-      { min: { x: -31, y: 0, z: -31 }, max: { x: 31, y: 10, z: -30 }, type: 'wall' },
-      { min: { x: -31, y: 0, z: -31 }, max: { x: -30, y: 10, z: 31 }, type: 'wall' },
-      { min: { x: 30, y: 0, z: -31 }, max: { x: 31, y: 10, z: 31 }, type: 'wall' }
-    ];
-
+  // --- COMPONENT PLACEMENT ---
+  buildObstacles(obstacles, mapName) {
     const metalNoise = this.generateNoiseTexture('#ffffff', '#dbe2ef', 256, 256, 16);
     metalNoise.repeat.set(4, 4);
 
     const concreteNoise = this.generateNoiseTexture('#eeeeee', '#cccccc', 256, 256, 32);
     concreteNoise.repeat.set(4, 4);
 
-    const snowNoise = this.generateNoiseTexture('#ffffff', '#e2e7f3', 256, 256, 8);
-    snowNoise.repeat.set(4, 4);
+    const sandstoneNoise = this.generateNoiseTexture('#deb887', '#b8860b', 256, 256, 24);
+    sandstoneNoise.repeat.set(4, 4);
 
     const woodTexture = this.generateWoodTexture();
+    const spaceGrid = this.generateSpaceGridTexture();
 
-    obstacleSpecs.forEach(spec => {
-      // Calculate sizes and centers based on bounding box specs
-      const width = spec.max.x - spec.min.x;
-      const height = spec.max.y - spec.min.y;
-      const depth = spec.max.z - spec.min.z;
+    obstacles.forEach(obs => {
+      const width = obs.max.x - obs.min.x;
+      const height = obs.max.y - obs.min.y;
+      const depth = obs.max.z - obs.min.z;
 
-      const cx = spec.min.x + width / 2;
-      const cy = spec.min.y + height / 2;
-      const cz = spec.min.z + depth / 2;
+      const cx = obs.min.x + width / 2;
+      const cy = obs.min.y + height / 2;
+      const cz = obs.min.z + depth / 2;
 
       const group = new THREE.Group();
       group.position.set(cx, cy, cz);
 
-      // 1. Create main body obstacle geometry
-      const bodyGeom = new THREE.BoxGeometry(width, height, depth);
-      let bodyMat;
+      let geometry = new THREE.BoxGeometry(width, height, depth);
+      let material;
 
-      // Select colors & styles based on obstacle type with premium texturing
-      switch (spec.type) {
-        case 'core':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x1f263d, 
-            roughness: 0.4, 
-            metalness: 0.7,
+      if (mapName === 'snow') {
+        // Snow Visual Styling
+        if (obs.name.includes('Wall')) {
+          material = new THREE.MeshStandardMaterial({
+            color: 0xdde3ed,
+            roughness: 0.85,
+            bumpMap: concreteNoise,
+            bumpScale: 0.02
+          });
+        } else if (obs.name.includes('Core') || obs.name.includes('Wing')) {
+          material = new THREE.MeshStandardMaterial({
+            color: 0x1e272e, // carbon grey
+            roughness: 0.45,
+            metalness: 0.8,
             bumpMap: metalNoise,
             bumpScale: 0.015
           });
-          break;
-        case 'server':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x2e354f, 
-            roughness: 0.6,
-            metalness: 0.3,
-            bumpMap: metalNoise,
-            bumpScale: 0.02
-          });
-          break;
-        case 'cabinet':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x3d445c, 
-            roughness: 0.8,
-            bumpMap: metalNoise,
-            bumpScale: 0.025
-          });
-          break;
-        case 'board':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x4e5772, 
-            roughness: 0.7,
-            bumpMap: metalNoise,
-            bumpScale: 0.02
-          });
-          break;
-        case 'hardware':
-          bodyMat = new THREE.MeshStandardMaterial({ 
+          // Add cyan / orange stripes
+          const glowColor = obs.name.includes('Core') ? 0xff4d00 : 0x00a2ff;
+          const glowMat = new THREE.MeshBasicMaterial({ color: glowColor });
+          const stripeGeom = new THREE.BoxGeometry(width + 0.04, 0.15, depth + 0.04);
+          const stripe = new THREE.Mesh(stripeGeom, glowMat);
+          stripe.position.y = 0.5;
+          group.add(stripe);
+        } else {
+          // Standard wooden crates
+          material = new THREE.MeshStandardMaterial({
             map: woodTexture,
-            roughness: 0.85,
-            bumpMap: woodTexture,
-            bumpScale: 0.03
+            roughness: 0.85
           });
-          break;
-        case 'barrier':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x5a637a, 
-            roughness: 0.85,
-            bumpMap: concreteNoise,
-            bumpScale: 0.04
-          });
-          break;
-        case 'pillar':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x212738, 
-            roughness: 0.75,
-            bumpMap: concreteNoise,
+        }
+
+      } else if (mapName === 'desert') {
+        // CS Desert Sandbox Styling
+        if (obs.name.includes('Wall') || obs.name.includes('Doors')) {
+          material = new THREE.MeshStandardMaterial({
+            color: 0xd2b48c, // sandstone tan
+            roughness: 0.9,
+            bumpMap: sandstoneNoise,
             bumpScale: 0.035
           });
-          break;
-        case 'wall':
-          bodyMat = new THREE.MeshStandardMaterial({ 
-            color: 0x373e51, 
-            roughness: 0.9,
-            bumpMap: concreteNoise,
-            bumpScale: 0.045
+          if (obs.name.includes('Doors')) {
+            // Draw central line on double doors
+            const doorStripeGeom = new THREE.BoxGeometry(0.1, height, depth + 0.02);
+            const doorStripeMat = new THREE.MeshStandardMaterial({ color: 0x3d2314, roughness: 0.9 });
+            const stripe = new THREE.Mesh(doorStripeGeom, doorStripeMat);
+            group.add(stripe);
+          }
+        } else {
+          // Rusty dust-covered boxes
+          material = new THREE.MeshStandardMaterial({
+            map: woodTexture,
+            color: 0xd4a373, // desert sand tint
+            roughness: 0.9
           });
-          break;
-        default:
-          bodyMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+        }
+
+      } else if (mapName === 'space') {
+        // Sci-fi floating neon arenas styling
+        if (obs.name.includes('Pillar')) {
+          geometry = new THREE.CylinderGeometry(width / 2, width / 2, height, 8);
+          material = new THREE.MeshStandardMaterial({
+            color: 0x0f1123,
+            roughness: 0.2,
+            metalness: 0.9,
+            emissive: 0x00f0ff,
+            emissiveIntensity: 0.2
+          });
+          // Vertical neon bands
+          const ribbonG = new THREE.CylinderGeometry(width/2 + 0.02, width/2 + 0.02, 0.15, 8);
+          const ribbonM = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+          const ribbon = new THREE.Mesh(ribbonG, ribbonM);
+          ribbon.position.y = height/4;
+          group.add(ribbon);
+          const ribbon2 = ribbon.clone();
+          ribbon2.position.y = -height/4;
+          group.add(ribbon2);
+        } else if (obs.name.includes('Wall')) {
+          // Arena boundaries are glowing energy translucent forcefields
+          material = new THREE.MeshStandardMaterial({
+            color: 0x5c00ff,
+            transparent: true,
+            opacity: 0.25,
+            roughness: 0.1,
+            metalness: 0.8,
+            map: spaceGrid,
+            emissive: 0x3c00a6,
+            emissiveIntensity: 0.8
+          });
+        } else {
+          // Floating metal platform decks
+          material = new THREE.MeshStandardMaterial({
+            color: 0x141829,
+            roughness: 0.3,
+            metalness: 0.8,
+            bumpMap: metalNoise,
+            bumpScale: 0.01
+          });
+          // Neon trim underneath
+          const trimG = new THREE.BoxGeometry(width + 0.05, 0.2, depth + 0.05);
+          const trimM = new THREE.MeshBasicMaterial({ color: 0xff00b7 });
+          const trim = new THREE.Mesh(trimG, trimM);
+          trim.position.y = -height/2 + 0.1;
+          group.add(trim);
+        }
       }
 
-      const bodyMesh = new THREE.Mesh(bodyGeom, bodyMat);
-      bodyMesh.castShadow = true;
-      bodyMesh.receiveShadow = true;
-      group.add(bodyMesh);
+      const mainMesh = new THREE.Mesh(geometry, material);
+      mainMesh.castShadow = true;
+      mainMesh.receiveShadow = true;
+      group.add(mainMesh);
 
-      // 2. Add Snow Caps! (A thin white box sitting on top of the obstacles with snow micro-texture)
-      const capHeight = 0.12;
-      const capGeom = new THREE.BoxGeometry(width + 0.05, capHeight, depth + 0.05);
-      const capMat = new THREE.MeshStandardMaterial({
-        color: 0xfbfffc,
-        roughness: 0.8,
-        metalness: 0.0,
-        bumpMap: snowNoise,
-        bumpScale: 0.03,
-        flatShading: true
-      });
-      const capMesh = new THREE.Mesh(capGeom, capMat);
-      capMesh.position.y = height / 2 + capHeight / 2 - 0.02;
-      capMesh.receiveShadow = true;
-      capMesh.castShadow = true;
-      group.add(capMesh);
-
-      // 3. For 'core' or 'servers', add custom sci-fi glowing indicators! (Very high-end look)
-      if (spec.type === 'core' || spec.type === 'server') {
-        const glowColor = spec.type === 'core' ? 0xff4d00 : 0x00a2ff;
-        const glowMat = new THREE.MeshBasicMaterial({ color: glowColor });
-        const stripGeom = new THREE.BoxGeometry(width + 0.06, 0.15, 0.15);
-        const strip1 = new THREE.Mesh(stripGeom, glowMat);
-        strip1.position.y = spec.type === 'core' ? 1.5 : 0.5;
-        group.add(strip1);
-
-        const strip2 = strip1.clone();
-        strip2.position.y = spec.type === 'core' ? -1.5 : -0.5;
-        group.add(strip2);
+      // Add a snow cap for snow items
+      if (mapName === 'snow' && obs.name.includes('Wall')) {
+        const capGeom = new THREE.BoxGeometry(width + 0.04, 0.2, depth + 0.04);
+        const capMat = new THREE.MeshStandardMaterial({ color: 0xfbffff, roughness: 0.8 });
+        const cap = new THREE.Mesh(capGeom, capMat);
+        cap.position.y = height / 2 + 0.1;
+        group.add(cap);
       }
 
-      this.scene.add(group);
+      this.mapGroup.add(group);
       this.obstaclesMeshes.push(group);
     });
   }
 
-  // Populate map edges and free spaces with beautiful low-poly pine trees
-  createScenery() {
-    const treePositions = [
-      { x: -25, z: -25 }, { x: -22, z: -27 }, { x: -27, z: -22 },
-      { x: 25, z: -25 }, { x: 22, z: -27 }, { x: 27, z: -22 },
-      { x: -25, z: 25 }, { x: -22, z: 27 }, { x: -27, z: 22 },
-      { x: 25, z: 25 }, { x: 22, z: 27 }, { x: 27, z: 22 },
-      { x: -26, z: -5 }, { x: -25, z: 5 },
-      { x: 26, z: -5 }, { x: 25, z: 5 }
-    ];
+  // --- SCENERY ---
+  buildScenery(mapName) {
+    if (mapName === 'snow') {
+      const treePositions = [
+        { x: -25, z: -25 }, { x: -22, z: -27 }, { x: -27, z: -22 },
+        { x: 25, z: -25 }, { x: 22, z: -27 }, { x: 27, z: -22 },
+        { x: -25, z: 25 }, { x: -22, z: 27 }, { x: -27, z: 22 },
+        { x: 25, z: 25 }, { x: 22, z: 27 }, { x: 27, z: 22 },
+        { x: -26, z: -5 }, { x: -25, z: 5 },
+        { x: 26, z: -5 }, { x: 25, z: 5 }
+      ];
+      treePositions.forEach(pos => {
+        this.spawnLowPolyTree(pos.x, pos.z);
+      });
 
-    treePositions.forEach(pos => {
-      this.spawnLowPolyTree(pos.x, pos.z);
-    });
+    } else if (mapName === 'desert') {
+      const cactusPositions = [
+        { x: -30, z: -30 }, { x: -32, z: -26 },
+        { x: 30, z: -30 }, { x: 28, z: -32 },
+        { x: -30, z: 30 }, { x: -27, z: 31 },
+        { x: 30, z: 30 }, { x: 31, z: 27 },
+        { x: -33, z: 0 }, { x: 33, z: 0 }
+      ];
+      cactusPositions.forEach(pos => {
+        this.spawnLowPolyCactus(pos.x, pos.z);
+      });
+
+    } else if (mapName === 'space') {
+      const pylonPositions = [
+        { x: -35, z: -35, color: 0x00f0ff },
+        { x: 35, z: -35, color: 0xff00d2 },
+        { x: -35, z: 35, color: 0xff00d2 },
+        { x: 35, z: 35, color: 0x00f0ff }
+      ];
+      pylonPositions.forEach(pos => {
+        this.spawnSpaceCorePylon(pos.x, pos.z, pos.color);
+      });
+    }
   }
 
-  // Builds a lovely 3D pine tree out of wooden trunk and layered green cones capped in snow
   spawnLowPolyTree(x, z) {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
 
-    // Trunk (wood cylinder)
-    const trunkHeight = 1.5 + Math.random() * 0.8;
-    const trunkGeom = new THREE.CylinderGeometry(0.2, 0.3, trunkHeight, 5);
+    // Trunk
+    const trunkHeight = 1.4 + Math.random() * 0.7;
+    const trunkGeom = new THREE.CylinderGeometry(0.18, 0.28, trunkHeight, 5);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
     const trunk = new THREE.Mesh(trunkGeom, trunkMat);
     trunk.position.y = trunkHeight / 2;
     trunk.castShadow = true;
-    trunk.receiveShadow = true;
     group.add(trunk);
 
-    // Pine Foliage - 3 stacked cones
+    // Pine Foliage cones
     const levels = 3;
-    let baseWidth = 2.0;
-    let foliageHeight = 1.6;
+    let baseWidth = 1.8;
+    let foliageHeight = 1.5;
     let startY = trunkHeight - 0.2;
 
     const leafMat = new THREE.MeshStandardMaterial({
-      color: 0x145a32, // pine green
+      color: 0x145a32,
       roughness: 0.9,
       flatShading: true
     });
 
     const snowMat = new THREE.MeshStandardMaterial({
-      color: 0xfbffff, // Snow cap
+      color: 0xfbffff,
       roughness: 0.85
     });
 
@@ -419,50 +587,124 @@ export class GameMap {
       const leaf = new THREE.Mesh(leafGeom, leafMat);
       leaf.position.y = startY + foliageHeight / 2;
       leaf.castShadow = true;
-      leaf.receiveShadow = true;
       group.add(leaf);
 
-      // Add a snow cap onto each level cone!
-      const capGeom = new THREE.ConeGeometry(baseWidth * 0.7, foliageHeight * 0.7, 5);
+      // Snow Cap
+      const capGeom = new THREE.ConeGeometry(baseWidth * 0.75, foliageHeight * 0.75, 5);
       const cap = new THREE.Mesh(capGeom, snowMat);
-      // Slightly lift the cap mesh so it sits on top of the foliage cone
-      cap.position.y = leaf.position.y + 0.15;
+      cap.position.y = leaf.position.y + 0.12;
       cap.scale.set(1.02, 1.02, 1.02);
       cap.castShadow = true;
-      cap.receiveShadow = true;
       group.add(cap);
 
-      // Scale values for next level up
       baseWidth *= 0.7;
       foliageHeight *= 0.8;
       startY += foliageHeight * 0.85;
     }
 
-    // Slightly randomize rotation
     group.rotation.y = Math.random() * Math.PI;
-    
-    // Slight random scale
     const scale = 0.85 + Math.random() * 0.3;
     group.scale.set(scale, scale, scale);
 
-    this.scene.add(group);
+    this.mapGroup.add(group);
   }
 
-  // Creates the premium swirling snow weather particle effect
-  createSnowStorm() {
+  spawnLowPolyCactus(x, z) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const mainHeight = 2.0 + Math.random() * 1.5;
+    const cactusMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.9, flatShading: true });
+
+    // Main stem
+    const stemGeom = new THREE.CylinderGeometry(0.25, 0.32, mainHeight, 6);
+    const stem = new THREE.Mesh(stemGeom, cactusMat);
+    stem.position.y = mainHeight / 2;
+    stem.castShadow = true;
+    group.add(stem);
+
+    // Cactus arms (L and R)
+    if (mainHeight > 2.5) {
+      // Right Arm
+      const rArmGroup = new THREE.Group();
+      rArmGroup.position.set(0.3, mainHeight * 0.5, 0);
+      
+      const armHoriz = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.6, 5), cactusMat);
+      armHoriz.rotation.z = Math.PI / 2;
+      armHoriz.position.x = 0.2;
+      rArmGroup.add(armHoriz);
+
+      const armVertHeight = 0.8 + Math.random() * 0.5;
+      const armVert = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, armVertHeight, 5), cactusMat);
+      armVert.position.set(0.45, armVertHeight / 2, 0);
+      rArmGroup.add(armVert);
+
+      group.add(rArmGroup);
+
+      // Left Arm
+      const lArmGroup = new THREE.Group();
+      lArmGroup.position.set(-0.3, mainHeight * 0.65, 0);
+
+      const lArmHoriz = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.5, 5), cactusMat);
+      lArmHoriz.rotation.z = -Math.PI / 2;
+      lArmHoriz.position.x = -0.15;
+      lArmGroup.add(lArmHoriz);
+
+      const lArmVertHeight = 0.6 + Math.random() * 0.4;
+      const lArmVert = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, lArmVertHeight, 5), cactusMat);
+      lArmVert.position.set(-0.35, lArmVertHeight / 2, 0);
+      lArmGroup.add(lArmVert);
+
+      group.add(lArmGroup);
+    }
+
+    group.rotation.y = Math.random() * Math.PI;
+    this.mapGroup.add(group);
+  }
+
+  spawnSpaceCorePylon(x, z, colorHex) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    // Glowing metal base pylon
+    const baseG = new THREE.CylinderGeometry(0.4, 0.8, 2.5, 6);
+    const baseM = new THREE.MeshStandardMaterial({ color: 0x1c1d2e, roughness: 0.3, metalness: 0.8 });
+    const base = new THREE.Mesh(baseG, baseM);
+    base.position.y = 1.25;
+    group.add(base);
+
+    // Floating crystal core on top!
+    const crystalG = new THREE.OctahedronGeometry(0.6);
+    const crystalM = new THREE.MeshBasicMaterial({ color: colorHex });
+    const crystal = new THREE.Mesh(crystalG, crystalM);
+    crystal.position.y = 3.6;
+    group.add(crystal);
+
+    // Light flare
+    const light = new THREE.PointLight(colorHex, 1.8, 15);
+    light.position.y = 3.6;
+    group.add(light);
+
+    // Keep reference to animate crystal later
+    group.userData = { crystal: crystal, baseTime: Math.random() * 100 };
+
+    this.mapGroup.add(group);
+  }
+
+  // --- WEATHER EFFECTS ---
+  buildSnowStorm() {
     this.snowGeom = new THREE.BufferGeometry();
     const positions = new Float32Array(this.snowCount * 3);
     const speeds = [];
 
     for (let i = 0; i < this.snowCount; i++) {
-      // Random coordinates inside map cube boundaries
       positions[i * 3] = (Math.random() - 0.5) * this.snowRange;
-      positions[i * 3 + 1] = Math.random() * 20; // 0 to 20 height
+      positions[i * 3 + 1] = Math.random() * 20;
       positions[i * 3 + 2] = (Math.random() - 0.5) * this.snowRange;
 
       speeds.push({
-        y: 0.8 + Math.random() * 1.2, // fall speed
-        x: (Math.random() - 0.5) * 0.4, // sway speed
+        y: 0.8 + Math.random() * 1.2,
+        x: (Math.random() - 0.5) * 0.4,
         z: (Math.random() - 0.5) * 0.4
       });
     }
@@ -470,7 +712,6 @@ export class GameMap {
     this.snowGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.snowSpeeds = speeds;
 
-    // Use a soft white circular point for the snowflake
     const canvas = document.createElement('canvas');
     canvas.width = 16;
     canvas.height = 16;
@@ -484,7 +725,7 @@ export class GameMap {
     const texture = new THREE.CanvasTexture(canvas);
 
     const snowMaterial = new THREE.PointsMaterial({
-      size: 0.18,
+      size: 0.22,
       map: texture,
       transparent: true,
       depthWrite: false,
@@ -492,35 +733,79 @@ export class GameMap {
     });
 
     this.snowParticles = new THREE.Points(this.snowGeom, snowMaterial);
-    this.scene.add(this.snowParticles);
+    this.mapGroup.add(this.snowParticles);
   }
 
-  // Animation updates for blowing snow
-  update(dt) {
-    if (!this.snowParticles) return;
+  buildSpaceSkybox() {
+    this.starGeom = new THREE.BufferGeometry();
+    const positions = new Float32Array(this.starCount * 3);
 
-    const positions = this.snowGeom.attributes.position.array;
-    const count = this.snowCount;
+    for (let i = 0; i < this.starCount; i++) {
+      // Distribute stars on a wide shell sphere
+      const u = Math.random();
+      const v = Math.random();
+      const theta = u * 2.0 * Math.PI;
+      const phi = Math.acos(2.0 * v - 1.0);
+      const r = 140 + Math.random() * 40; // distance range
 
-    for (let i = 0; i < count; i++) {
-      const speed = this.snowSpeeds[i];
-      const idx = i * 3;
-
-      // Vertical drift
-      positions[idx + 1] -= speed.y * dt;
-
-      // Horizontal sway
-      positions[idx] += speed.x * dt;
-      positions[idx + 2] += speed.z * dt;
-
-      // Wrap around when reaching floor
-      if (positions[idx + 1] < 0) {
-        positions[idx + 1] = 20; // reset to top height
-        positions[idx] = (Math.random() - 0.5) * this.snowRange;
-        positions[idx + 2] = (Math.random() - 0.5) * this.snowRange;
-      }
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = Math.abs(r * Math.sin(phi) * Math.sin(theta)) + 5; // keep them in top sky dome
+      positions[i * 3 + 2] = r * Math.cos(phi);
     }
 
-    this.snowGeom.attributes.position.needsUpdate = true;
+    this.starGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+    const starMaterial = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.45,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending
+    });
+
+    this.starParticles = new THREE.Points(this.starGeom, starMaterial);
+    this.mapGroup.add(this.starParticles);
+  }
+
+  // --- GAME ANIMATION LOOPS ---
+  update(dt) {
+    // 1. Snow Weather Animation
+    if (this.activeMapName === 'snow' && this.snowParticles) {
+      const positions = this.snowGeom.attributes.position.array;
+      const count = this.snowCount;
+
+      for (let i = 0; i < count; i++) {
+        const speed = this.snowSpeeds[i];
+        const idx = i * 3;
+
+        positions[idx + 1] -= speed.y * dt;
+        positions[idx] += speed.x * dt;
+        positions[idx + 2] += speed.z * dt;
+
+        if (positions[idx + 1] < 0) {
+          positions[idx + 1] = 20;
+          positions[idx] = (Math.random() - 0.5) * this.snowRange;
+          positions[idx + 2] = (Math.random() - 0.5) * this.snowRange;
+        }
+      }
+      this.snowGeom.attributes.position.needsUpdate = true;
+    }
+
+    // 2. Twinkle Stars / Levitate Crystals
+    if (this.activeMapName === 'space' && this.mapGroup) {
+      this.mapGroup.traverse(child => {
+        if (child.userData && child.userData.crystal) {
+          const crystal = child.userData.crystal;
+          child.userData.baseTime += dt;
+          const time = child.userData.baseTime;
+
+          // Levitate float
+          crystal.position.y = 3.6 + Math.sin(time * 2.0) * 0.15;
+          // Spin
+          crystal.rotation.y += dt * 0.8;
+          crystal.rotation.x += dt * 0.4;
+        }
+      });
+    }
   }
 }
