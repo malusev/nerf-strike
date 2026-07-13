@@ -1248,3 +1248,226 @@ body, html {
   letter-spacing: 0.1em;
 }
 
+/* --- MULTI-MAP AND CHAT ENHANCEMENTS CSS --- */
+
+/* Map Selection Screen step-0 */
+.step-label {
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  margin-bottom: 0.5rem;
+  text-align: center;
+}
+
+.map-cards {
+  display: flex;
+  justify-content: center;
+  gap: 1.5rem;
+  width: 100%;
+  max-width: 900px;
+  margin: 1rem 0;
+}
+
+.map-card {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1.5px solid var(--border-color);
+  border-radius: 16px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: all 0.35s cubic-bezier(0.165, 0.84, 0.44, 1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.5rem;
+  position: relative;
+  text-align: center;
+}
+
+.map-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-5px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+
+.map-card.active {
+  background: rgba(0, 210, 255, 0.08);
+  border-color: var(--mgr-color);
+  box-shadow: 0 0 25px rgba(0, 210, 255, 0.25);
+}
+
+.map-card-image {
+  font-size: 3.5rem;
+  margin-bottom: 1rem;
+  transition: transform 0.3s;
+}
+
+.map-card:hover .map-card-image {
+  transform: scale(1.1);
+}
+
+.map-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.map-card-name {
+  font-size: 1.25rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #fff;
+}
+
+.map-card-desc {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+/* Switch Map / Team Button in HUD */
+.hud-switch-btn {
+  font-family: var(--font-family);
+  font-weight: 800;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  margin-top: 10px;
+  transition: all 0.2s ease;
+  pointer-events: auto;
+}
+
+.hud-switch-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.4);
+  transform: translateY(-1px);
+}
+
+.hud-switch-btn:active {
+  transform: translateY(1px);
+}
+
+/* Chat Container in Bottom-Left */
+.hud-chat-container {
+  position: absolute;
+  bottom: 110px; /* Above the health bar */
+  left: 20px;
+  width: 320px;
+  max-height: 220px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: auto; /* Allow users to click chat */
+  z-index: 15;
+}
+
+.hud-chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.hud-chat-msg {
+  background: rgba(10, 15, 30, 0.7);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-left: 3px solid var(--text-muted);
+  padding: 6px 10px;
+  border-radius: 0 8px 8px 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #fff;
+  animation: chatFadeIn 0.2s ease-out forwards;
+  max-width: 100%;
+  word-wrap: break-word;
+  transition: opacity 0.5s ease-out;
+}
+
+.hud-chat-msg.eng {
+  border-left-color: var(--eng-color);
+  box-shadow: inset 5px 0 15px rgba(255, 106, 0, 0.05);
+}
+
+.hud-chat-msg.mgr {
+  border-left-color: var(--mgr-color);
+  box-shadow: inset 5px 0 15px rgba(0, 210, 255, 0.05);
+}
+
+.hud-chat-sender {
+  font-weight: 800;
+  margin-right: 6px;
+}
+
+.hud-chat-sender.engineers {
+  color: var(--eng-color);
+}
+
+.hud-chat-sender.managers {
+  color: var(--mgr-color);
+}
+
+.hud-chat-sender.spectators {
+  color: var(--text-muted);
+}
+
+.hud-chat-text {
+  color: #e5e7eb;
+}
+
+.hud-chat-input-wrapper {
+  background: rgba(10, 15, 30, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: all 0.25s ease;
+  transform: translateY(5px);
+}
+
+.hud-chat-container.active .hud-chat-input-wrapper {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 15px rgba(0, 210, 255, 0.15);
+}
+
+.hud-chat-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #fff;
+  font-family: var(--font-family);
+  font-size: 0.85rem;
+  padding: 6px 10px;
+}
+
+@keyframes chatFadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.hud-chat-msg.fade-out {
+  opacity: 0;
+}
+

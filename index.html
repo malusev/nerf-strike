@@ -48,8 +48,42 @@
           <div id="lobby-error-msg" class="lobby-error-msg"></div>
         </div>
 
+        <!-- Step 0: Map Selection Cards -->
+        <div id="lobby-step-0" class="lobby-step active">
+          <label class="step-label">SELECT BATTLEFIELD ARENA</label>
+          <div class="map-cards">
+            <!-- Snowy Arena -->
+            <div class="map-card active" data-map="snow">
+              <div class="map-card-image map-snow">❄️</div>
+              <div class="map-card-info">
+                <div class="map-card-name">SNOWY ARENA</div>
+                <div class="map-card-desc">Low-poly pine forest under a heavy snowstorm. Size: 60m. Normal Gravity.</div>
+              </div>
+            </div>
+            <!-- Desert Outpost -->
+            <div class="map-card" data-map="desert">
+              <div class="map-card-image map-dust">🏜️</div>
+              <div class="map-card-info">
+                <div class="map-card-name">DESERT OUTPOST</div>
+                <div class="map-card-desc">Beige sandstone boxes and elevated sniper decks inspired by Counter-Strike. Size: 70m. Earth Gravity.</div>
+              </div>
+            </div>
+            <!-- Quake Space Arena -->
+            <div class="map-card" data-map="space">
+              <div class="map-card-image map-space">🌌</div>
+              <div class="map-card-info">
+                <div class="map-card-name">QUAKE SPACE ARENA</div>
+                <div class="map-card-desc">Floating platforms over a deep starfield with purple neon grid floors. Size: 80m. Low Gravity.</div>
+              </div>
+            </div>
+          </div>
+          <div class="map-select-block" style="margin-top: 25px; display: flex; justify-content: center;">
+            <button id="map-confirm-btn" class="confirm-btn" style="width: 250px;">CONTINUE TO TEAMS</button>
+          </div>
+        </div>
+
         <!-- Step 1: Username Alias & Team Selection Cards -->
-        <div id="lobby-step-1" class="lobby-step active">
+        <div id="lobby-step-1" class="lobby-step">
           <div class="player-setup">
             <div class="input-group">
               <label for="username-input">EMPLOYEE ALIAS</label>
@@ -85,6 +119,10 @@
               </ul>
               <button class="join-btn mgr-btn">SYNERGIZE</button>
             </div>
+          </div>
+
+          <div class="step-navigation-block" style="margin-top: 20px; display: flex; justify-content: center; gap: 15px;">
+            <button id="teams-back-btn" class="back-btn" style="padding: 12px 30px; font-size: 0.95rem; border-radius: 12px;">← BACK TO MAPS</button>
           </div>
         </div>
 
@@ -131,8 +169,8 @@
             </div>
           </div>
           <div class="shape-join-block">
-            <button class="back-btn">← BACK TO TEAMS</button>
-            <button class="confirm-btn">ENTER BATTLE</button>
+            <button id="shape-back-btn" class="back-btn">← BACK TO TEAMS</button>
+            <button id="shape-confirm-btn" class="confirm-btn">ENTER BATTLE</button>
           </div>
         </div>
 
@@ -151,8 +189,9 @@
           <span class="stat-label">PING:</span> <span id="hud-ping" class="stat-val">0ms</span>
         </div>
         <div class="stat-row">
-          <span class="stat-label">PLAYERS:</span> <span id="hud-players-count" class="stat-val">1/16</span>
+          <span class="stat-label">PLAYERS:</span> <span id="hud-players-count" class="stat-val">1/24</span>
         </div>
+        <button id="btn-switch-lobby" class="hud-switch-btn">SWITCH MAP/TEAM</button>
       </div>
 
       <!-- Top Center: Match Status & Scores -->
@@ -174,6 +213,14 @@
       <!-- Top Right: Kill Feed -->
       <div id="kill-feed" class="kill-feed-container">
         <!-- Dynmically populated kill notifications -->
+      </div>
+
+      <!-- Bottom Left: Chat Overlay (Bottom-Left above health) -->
+      <div id="hud-chat" class="hud-chat-container">
+        <div id="hud-chat-messages" class="hud-chat-messages"></div>
+        <div id="hud-chat-input-wrapper" class="hud-chat-input-wrapper">
+          <input type="text" id="hud-chat-input" placeholder="Press ENTER to chat..." maxlength="80">
+        </div>
       </div>
 
       <!-- Bottom Left: Health Status -->

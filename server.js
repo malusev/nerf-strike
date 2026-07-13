@@ -33,49 +33,156 @@ app.get('*', (req, res) => {
 });
 
 // --- GAME CONFIGURATION ---
-const MAP_SIZE = 60; // -30 to 30
 const DART_DAMAGE = 20; // 5 hits to eliminate
-const GRAVITY = 7.0; // Custom lower gravity for satisfying nerf dart arc
-const BALLOON_GRAVITY = 11.0; // Water balloons drop faster (heavier)
 
-// Map collision obstacles (AABBs)
-const obstacles = [
-  // Outer Boundaries
-  { name: 'South Wall', min: { x: -31, y: 0, z: 30 }, max: { x: 31, y: 10, z: 31 } },
-  { name: 'North Wall', min: { x: -31, y: 0, z: -31 }, max: { x: 31, y: 10, z: -30 } },
-  { name: 'West Wall',  min: { x: -31, y: 0, z: -31 }, max: { x: -30, y: 10, z: 31 } },
-  { name: 'East Wall',  min: { x: 30, y: 0, z: -31 }, max: { x: 31, y: 10, z: 31 } },
+const MAPS = {
+  snow: {
+    size: 60,
+    gravity: 7.0,
+    balloonGravity: 11.0,
+    statusMessage: 'SNOW ARENA',
+    obstacles: [
+      // Outer Boundaries
+      { name: 'South Wall', min: { x: -31, y: 0, z: 30 }, max: { x: 31, y: 10, z: 31 } },
+      { name: 'North Wall', min: { x: -31, y: 0, z: -31 }, max: { x: 31, y: 10, z: -30 } },
+      { name: 'West Wall',  min: { x: -31, y: 0, z: -31 }, max: { x: -30, y: 10, z: 31 } },
+      { name: 'East Wall',  min: { x: 30, y: 0, z: -31 }, max: { x: 31, y: 10, z: 31 } },
 
-  // Center Server Room Arch (Tall Obstacle)
-  { name: 'Center Core', min: { x: -3, y: 0, z: -3 }, max: { x: 3, y: 6, z: 3 } },
-  { name: 'Center Left Wing', min: { x: -10, y: 0, z: -2 }, max: { x: -5, y: 4, z: 2 } },
-  { name: 'Center Right Wing', min: { x: 5, y: 0, z: -2 }, max: { x: 10, y: 4, z: 2 } },
+      // Center Server Room Arch (Tall Obstacle)
+      { name: 'Center Core', min: { x: -3, y: 0, z: -3 }, max: { x: 3, y: 6, z: 3 } },
+      { name: 'Center Left Wing', min: { x: -10, y: 0, z: -2 }, max: { x: -5, y: 4, z: 2 } },
+      { name: 'Center Right Wing', min: { x: 5, y: 0, z: -2 }, max: { x: 10, y: 4, z: 2 } },
 
-  // Scattered Blocks / Cover points (Engineers Hardware vs Managers Desks)
-  { name: 'Crate NW', min: { x: -16, y: 0, z: -16 }, max: { x: -12, y: 3, z: -12 } }, // Filing Cabinet stack
-  { name: 'Crate NE', min: { x: 12, y: 0, z: -16 }, max: { x: 16, y: 3, z: -12 } },  // Whiteboard stand
-  { name: 'Crate SW', min: { x: -16, y: 0, z: 12 }, max: { x: -12, y: 3, z: 16 } },  // Server rack stack
-  { name: 'Crate SE', min: { x: 12, y: 0, z: 12 }, max: { x: 16, y: 3, z: 16 } },   // Hardware storage box
+      // Scattered Blocks / Cover points (Engineers Hardware vs Managers Desks)
+      { name: 'Crate NW', min: { x: -16, y: 0, z: -16 }, max: { x: -12, y: 3, z: -12 } }, // Filing Cabinet stack
+      { name: 'Crate NE', min: { x: 12, y: 0, z: -16 }, max: { x: 16, y: 3, z: -12 } },  // Whiteboard stand
+      { name: 'Crate SW', min: { x: -16, y: 0, z: 12 }, max: { x: -12, y: 3, z: 16 } },  // Server rack stack
+      { name: 'Crate SE', min: { x: 12, y: 0, z: 12 }, max: { x: 16, y: 3, z: 16 } },   // Hardware storage box
 
-  // Midfield defensive walls
-  { name: 'Shield North', min: { x: -4, y: 0, z: -14 }, max: { x: 4, y: 2.5, z: -12.5 } },
-  { name: 'Shield South', min: { x: -4, y: 0, z: 12.5 }, max: { x: 4, y: 2.5, z: 14 } },
-  
-  // Left and Right flank barriers
-  { name: 'Pillar Left', min: { x: -22, y: 0, z: -4 }, max: { x: -19, y: 5, z: 4 } },
-  { name: 'Pillar Right', min: { x: 19, y: 0, z: -4 }, max: { x: 22, y: 5, z: 4 } }
-];
+      // Midfield defensive walls
+      { name: 'Shield North', min: { x: -4, y: 0, z: -14 }, max: { x: 4, y: 2.5, z: -12.5 } },
+      { name: 'Shield South', min: { x: -4, y: 0, z: 12.5 }, max: { x: 4, y: 2.5, z: 14 } },
+      
+      // Left and Right flank barriers
+      { name: 'Pillar Left', min: { x: -22, y: 0, z: -4 }, max: { x: -19, y: 5, z: 4 } },
+      { name: 'Pillar Right', min: { x: 19, y: 0, z: -4 }, max: { x: 22, y: 5, z: 4 } }
+    ],
+    ammoPacks: [
+      { id: 'pack1', x: -18, y: 0.5, z: 0, active: true, respawnTimer: 0 },
+      { id: 'pack2', x: 18, y: 0.5, z: 0, active: true, respawnTimer: 0 },
+      { id: 'pack3', x: 0, y: 0.5, z: -18, active: true, respawnTimer: 0 },
+      { id: 'pack4', x: 0, y: 0.5, z: 18, active: true, respawnTimer: 0 }
+    ]
+  },
+  desert: {
+    size: 70,
+    gravity: 9.8,
+    balloonGravity: 14.0,
+    statusMessage: 'DESERT OUTPOST',
+    obstacles: [
+      // Outer Boundaries (Size 70 -> -35 to 35)
+      { name: 'South Wall', min: { x: -36, y: 0, z: 35 }, max: { x: 36, y: 12, z: 36 } },
+      { name: 'North Wall', min: { x: -36, y: 0, z: -36 }, max: { x: 36, y: 12, z: -35 } },
+      { name: 'West Wall',  min: { x: -36, y: 0, z: -36 }, max: { x: -35, y: 12, z: 36 } },
+      { name: 'East Wall',  min: { x: 35, y: 0, z: -36 }, max: { x: 36, y: 12, z: 36 } },
+
+      // Mid Double Doors
+      { name: 'Double Doors', min: { x: -2, y: 0, z: -10 }, max: { x: 2, y: 5, z: -8 } },
+      
+      // B-Site Crate Stack
+      { name: 'B Stack', min: { x: -18, y: 0, z: -18 }, max: { x: -12, y: 4, z: -12 } },
+      { name: 'B Cover', min: { x: -22, y: 0, z: -14 }, max: { x: -19, y: 2, z: -11 } },
+
+      // A-Site platform / ramp
+      { name: 'A Platform', min: { x: 15, y: 0, z: 15 }, max: { x: 25, y: 2, z: 25 } },
+      { name: 'A Crate 1', min: { x: 17, y: 2, z: 17 }, max: { x: 20, y: 4.5, z: 20 } },
+      { name: 'A Crate 2', min: { x: 21, y: 2, z: 21 }, max: { x: 24, y: 5, z: 24 } },
+
+      // Long A wall and mid walls
+      { name: 'Long Wall', min: { x: 10, y: 0, z: -15 }, max: { x: 12, y: 5, z: 5 } },
+      { name: 'Mid Wall Left', min: { x: -25, y: 0, z: 2 }, max: { x: -12, y: 4, z: 4 } },
+      { name: 'Mid Wall Right', min: { x: 12, y: 0, z: -4 }, max: { x: 25, y: 4, z: -2 } },
+
+      // Scattered crate covers
+      { name: 'Crate Mid', min: { x: 5, y: 0, z: 12 }, max: { x: 8, y: 3, z: 15 } },
+      { name: 'Crate Tunnel', min: { x: -5, y: 0, z: 18 }, max: { x: -2, y: 3, z: 21 } },
+      { name: 'Crate Long', min: { x: 18, y: 0, z: -18 }, max: { x: 22, y: 3, z: -14 } },
+
+      // --- VERTICALITY ADDITIONS ---
+      // Elevated Sniper Walkway (North Deck)
+      { name: 'North Bridge Walkway', min: { x: -20, y: 4, z: -25 }, max: { x: 20, y: 4.6, z: -21 } },
+      { name: 'Support Column Left', min: { x: -18, y: 0, z: -24 }, max: { x: -16, y: 4, z: -22 } },
+      { name: 'Support Column Right', min: { x: 16, y: 0, z: -24 }, max: { x: 18, y: 4, z: -22 } },
+      
+      // Step crates to climb the North Bridge Walkway (Left)
+      { name: 'North Bridge Steps L1', min: { x: -24, y: 0, z: -24 }, max: { x: -21, y: 1.5, z: -22 } },
+      { name: 'North Bridge Steps L2', min: { x: -21, y: 0, z: -24 }, max: { x: -19, y: 3.0, z: -22 } },
+      
+      // Step crates to climb the North Bridge Walkway (Right)
+      { name: 'North Bridge Steps R1', min: { x: 21, y: 0, z: -24 }, max: { x: 24, y: 1.5, z: -22 } },
+      { name: 'North Bridge Steps R2', min: { x: 19, y: 0, z: -24 }, max: { x: 21, y: 3.0, z: -22 } },
+
+      // Center Lookout Sniper Tower
+      { name: 'Center Tower Base', min: { x: -3, y: 0, z: 5 }, max: { x: 3, y: 5, z: 11 } },
+      { name: 'Center Tower Deck', min: { x: -4, y: 5, z: 4 }, max: { x: 4, y: 5.6, z: 12 } },
+      
+      // Climbing crates on back of Lookout Tower
+      { name: 'Tower Climbing Box 1', min: { x: -2, y: 0, z: 12 }, max: { x: 2, y: 1.8, z: 15 } },
+      { name: 'Tower Climbing Box 2', min: { x: -2, y: 0, z: 15 }, max: { x: 2, y: 3.6, z: 18 } }
+    ],
+    ammoPacks: [
+      { id: 'pack1', x: -22, y: 0.5, z: -12, active: true, respawnTimer: 0 }, // B site
+      { id: 'pack2', x: 20, y: 2.5, z: 20, active: true, respawnTimer: 0 },  // A site platform
+      { id: 'pack3', x: 0, y: 0.5, z: -4, active: true, respawnTimer: 0 },    // Mid doors
+      { id: 'pack4', x: 16, y: 0.5, z: -16, active: true, respawnTimer: 0 },  // Long A
+      { id: 'pack5', x: 0, y: 5.6, z: -23, active: true, respawnTimer: 0 },   // Elevated North Bridge Center
+      { id: 'pack6', x: 0, y: 6.6, z: 8, active: true, respawnTimer: 0 }      // Elevated Tower Top Center
+    ]
+  },
+  space: {
+    size: 80,
+    gravity: 3.5,
+    balloonGravity: 5.5,
+    statusMessage: 'SPACE ARENA',
+    obstacles: [
+      // Outer Boundaries (Size 80 -> -40 to 40)
+      { name: 'South Wall', min: { x: -41, y: 0, z: 40 }, max: { x: 41, y: 15, z: 41 } },
+      { name: 'North Wall', min: { x: -41, y: 0, z: -41 }, max: { x: 41, y: 15, z: -40 } },
+      { name: 'West Wall',  min: { x: -41, y: 0, z: -41 }, max: { x: -40, y: 15, z: 41 } },
+      { name: 'East Wall',  min: { x: 40, y: 0, z: -41 }, max: { x: 41, y: 15, z: 41 } },
+
+      // High Center Floating Station
+      { name: 'Center Floating Station', min: { x: -6, y: 3.5, z: -6 }, max: { x: 6, y: 4.5, z: 6 } },
+      { name: 'Center Column', min: { x: -2, y: 0, z: -2 }, max: { x: 2, y: 3.5, z: 2 } },
+
+      // Left and Right floating decks
+      { name: 'Left Deck', min: { x: -22, y: 2.5, z: -8 }, max: { x: -14, y: 3.5, z: 8 } },
+      { name: 'Right Deck', min: { x: 14, y: 2.5, z: -8 }, max: { x: 22, y: 3.5, z: 8 } },
+
+      // Floating Barriers NW/SE
+      { name: 'NW Floating Box', min: { x: -18, y: 1.5, z: -18 }, max: { x: -14, y: 4, z: -14 } },
+      { name: 'SE Floating Box', min: { x: 14, y: 1.5, z: 18 }, max: { x: 18, y: 4, z: 14 } },
+
+      // Neon columns
+      { name: 'Pillar SW', min: { x: -28, y: 0, z: -28 }, max: { x: -25, y: 8, z: -25 } },
+      { name: 'Pillar NE', min: { x: 25, y: 0, z: -28 }, max: { x: 28, y: 8, z: -25 } },
+      { name: 'Pillar NW', min: { x: -28, y: 0, z: 25 }, max: { x: -25, y: 8, z: 28 } },
+      { name: 'Pillar SE', min: { x: 25, y: 0, z: 25 }, max: { x: 28, y: 8, z: 28 } }
+    ],
+    ammoPacks: [
+      { id: 'pack1', x: 0, y: 5.0, z: 0, active: true, respawnTimer: 0 },     // On top of center floating station
+      { id: 'pack2', x: -18, y: 4.0, z: 0, active: true, respawnTimer: 0 },   // Left floating deck
+      { id: 'pack3', x: 18, y: 4.0, z: 0, active: true, respawnTimer: 0 },    // Right floating deck
+      { id: 'pack4', x: 0, y: 0.5, z: -25, active: true, respawnTimer: 0 }    // Low ground north
+    ]
+  }
+};
 
 // --- GAME SERVER STATE ---
 let players = {};   // socket.id -> player state
 let darts = [];     // Active nerf projectiles
 let balloons = [];  // Active water balloon projectiles
-let ammoPacks = [   // 4 static spinning ammo packs distributed symmetrically
-  { id: 'pack1', x: -18, y: 0.5, z: 0, active: true, respawnTimer: 0 },
-  { id: 'pack2', x: 18, y: 0.5, z: 0, active: true, respawnTimer: 0 },
-  { id: 'pack3', x: 0, y: 0.5, z: -18, active: true, respawnTimer: 0 },
-  { id: 'pack4', x: 0, y: 0.5, z: 18, active: true, respawnTimer: 0 }
-];
+let ammoPacks = JSON.parse(JSON.stringify(MAPS.snow.ammoPacks));
 
 let match = {
   scoreEng: 0,
@@ -84,7 +191,8 @@ let match = {
   roundTime: 120,        // 2 minutes per round
   roundNumber: 1,
   statusMessage: 'WAITING FOR EMPLOYEES',
-  statusSub: 'Need at least 2 players to start'
+  statusSub: 'Need at least 2 players to start',
+  map: 'snow'            // active map
 };
 
 let lastTickTime = Date.now();
@@ -96,24 +204,29 @@ function randomRange(min, max) {
 
 // --- HELPER: Get Spawns ---
 function getSpawnPoint(team) {
+  const currentMap = MAPS[match.map || 'snow'];
+  const size = currentMap.size;
+  const bound = size / 2;
+  
   if (team === 'engineers') {
     return {
-      x: randomRange(-15, 15),
-      y: 0,
-      z: randomRange(22, 26)
+      x: randomRange(-bound * 0.5, bound * 0.5),
+      y: (match.map === 'space') ? 1.0 : 0.0,
+      z: randomRange(bound * 0.7, bound * 0.9)
     };
   } else {
     return {
-      x: randomRange(-15, 15),
-      y: 0,
-      z: randomRange(-26, -22)
+      x: randomRange(-bound * 0.5, bound * 0.5),
+      y: (match.map === 'space') ? 1.0 : 0.0,
+      z: randomRange(-bound * 0.9, -bound * 0.7)
     };
   }
 }
 
 // Check AABB collision of a point
 function checkPointCollision(p) {
-  for (const obs of obstacles) {
+  const currentMap = MAPS[match.map || 'snow'];
+  for (const obs of currentMap.obstacles) {
     if (p.x >= obs.min.x && p.x <= obs.max.x &&
         p.y >= obs.min.y && p.y <= obs.max.y &&
         p.z >= obs.min.z && p.z <= obs.max.z) {
@@ -133,8 +246,9 @@ function checkCylinderCollision(x, y, z) {
   const h = 2.0;
   const testMinY = y;
   const testMaxY = y + h;
+  const currentMap = MAPS[match.map || 'snow'];
 
-  for (const obs of obstacles) {
+  for (const obs of currentMap.obstacles) {
     if (testMaxY >= obs.min.y && testMinY <= obs.max.y) {
       const closestX = Math.max(obs.min.x, Math.min(x, obs.max.x));
       const closestZ = Math.max(obs.min.z, Math.min(z, obs.max.z));
@@ -150,7 +264,8 @@ function checkCylinderCollision(x, y, z) {
   }
 
   // boundary limit check
-  if (Math.abs(x) > 29.5 || Math.abs(z) > 29.5) {
+  const maxBound = (currentMap.size / 2) - 0.5;
+  if (Math.abs(x) > maxBound || Math.abs(z) > maxBound) {
     return { name: 'Boundary' };
   }
 
@@ -369,16 +484,21 @@ function gamePhysicsTick() {
   const dt = Math.min((now - lastTickTime) / 1000, 0.1);
   lastTickTime = now;
 
+  const currentMap = MAPS[match.map || 'snow'];
+  const gravity = currentMap.gravity;
+  const balloonGravity = currentMap.balloonGravity;
+  const mapSize = currentMap.size / 2;
+
   // 1. Process active nerf darts
   let remainingDarts = [];
   for (const dart of darts) {
-    dart.vy -= GRAVITY * dt;
+    dart.vy -= gravity * dt;
     dart.x += dart.vx * dt;
     dart.y += dart.vy * dt;
     dart.z += dart.vz * dt;
     dart.life -= dt;
 
-    if (Math.abs(dart.x) > MAP_SIZE || Math.abs(dart.z) > MAP_SIZE || dart.y < -5 || dart.life <= 0) {
+    if (Math.abs(dart.x) > mapSize || Math.abs(dart.z) > mapSize || dart.y < -5 || dart.life <= 0) {
       continue;
     }
 
@@ -450,13 +570,13 @@ function gamePhysicsTick() {
   // 2. Process active water balloons
   let remainingBalloons = [];
   for (const b of balloons) {
-    b.vy -= BALLOON_GRAVITY * dt;
+    b.vy -= balloonGravity * dt;
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.z += b.vz * dt;
     b.life -= dt;
 
-    if (Math.abs(b.x) > MAP_SIZE || Math.abs(b.z) > MAP_SIZE || b.y < -5 || b.life <= 0) {
+    if (Math.abs(b.x) > mapSize || Math.abs(b.z) > mapSize || b.y < -5 || b.life <= 0) {
       continue;
     }
 
@@ -557,8 +677,8 @@ function gamePhysicsTick() {
 
 // --- NETWORK CLIENTS HANDLING ---
 io.on('connection', (socket) => {
-  if (Object.keys(players).length >= 64) {
-    socket.emit('joinRejected', { message: 'Server is full! (64 players maximum)' });
+  if (Object.keys(players).length >= 24) {
+    socket.emit('joinRejected', { message: 'Server is full! (24 players maximum)' });
     socket.disconnect(true);
     return;
   }
@@ -583,8 +703,64 @@ io.on('connection', (socket) => {
     id: socket.id,
     match,
     players,
-    obstacles,
+    obstacles: MAPS[match.map || 'snow'].obstacles,
     ammoPacks
+  });
+
+  socket.on('selectMap', (data) => {
+    const selectedMap = data.map;
+    if (MAPS[selectedMap]) {
+      match.map = selectedMap;
+      const mapConfig = MAPS[selectedMap];
+      
+      // Reset match state and load map-specific config
+      match.scoreEng = 0;
+      match.scoreMgr = 0;
+      match.roundNumber = 1;
+      match.roundState = 'waiting';
+      match.statusMessage = mapConfig.statusMessage;
+      match.statusSub = 'Need at least 2 players to start';
+      match.roundTime = 120;
+      
+      ammoPacks = JSON.parse(JSON.stringify(mapConfig.ammoPacks));
+      darts = [];
+      balloons = [];
+      
+      // Reset all players to spectating/dead status on map change
+      for (const id in players) {
+        players[id].status = 'dead';
+        players[id].kills = 0;
+        players[id].deaths = 0;
+        players[id].health = 100;
+      }
+      
+      io.emit('mapChanged', {
+        map: selectedMap,
+        match,
+        obstacles: mapConfig.obstacles,
+        ammoPacks,
+        players
+      });
+      
+      console.log(`[MAP CHANGE] Active map changed to: ${selectedMap}`);
+    }
+  });
+
+  socket.on('chatMessage', (data) => {
+    const p = players[socket.id];
+    if (!p) return;
+    
+    // Support both raw strings and text field objects
+    const rawText = (typeof data === 'string') ? data : (data && data.text ? data.text : '');
+    const text = rawText.trim().substring(0, 80);
+    if (!text) return;
+    
+    io.emit('chatMessage', {
+      senderId: socket.id,
+      senderName: p.name,
+      senderTeam: p.team,
+      text: text
+    });
   });
 
   socket.on('joinTeam', (data) => {
@@ -594,8 +770,8 @@ io.on('connection', (socket) => {
     const targetTeam = data.team;
     if (targetTeam === 'engineers' || targetTeam === 'managers') {
       const activePlayersCount = Object.values(players).filter(pl => pl.team === 'engineers' || pl.team === 'managers').length;
-      if (activePlayersCount >= 64) {
-        socket.emit('joinRejected', { message: 'Battle is full! (64 players maximum)' });
+      if (activePlayersCount >= 24) {
+        socket.emit('joinRejected', { message: 'Battle is full! (24 players maximum)' });
         return;
       }
 
@@ -630,7 +806,7 @@ io.on('connection', (socket) => {
     console.log(`[TEAM JOIN] ${p.name} joined team ${p.team} (shape: ${p.shape})`);
 
     // Let the specific joining client know they are approved
-    socket.emit('joinApproved', { team: p.team, shape: p.shape });
+    socket.emit('joinApproved', { team: p.team, shape: p.shape, x: p.x, y: p.y, z: p.z });
 
     io.emit('playerJoined', {
       player: p,

@@ -34,6 +34,7 @@ export class NetworkManager {
 
     this.setupListeners();
     this.startPingMeasure();
+    this.setupChatUI();
   }
 
   setupListeners() {
@@ -41,6 +42,25 @@ export class NetworkManager {
     this.socket.on('init', (data) => {
       this.localId = data.id;
       this.game.obstacles = data.obstacles;
+      
+      const activeMap = data.match.map || 'snow';
+      
+      // Update local player physics configurations dynamically
+      if (this.game.player) {
+        this.game.player.obstacles = data.obstacles;
+        this.game.player.setMapPhysics(activeMap);
+      }
+      
+      // Rebuild environmental meshes & textures for the active map
+      if (this.game.map) {
+        this.game.map.rebuildMap(activeMap, data.obstacles);
+      }
+
+      // Draw the ammo packs
+      this.ammoPackMeshes = {};
+      if (data.ammoPacks) {
+        this.syncAmmoPacks(data.ammoPacks);
+      }
       
       // Update match HUD
       this.updateScoresAndState(data.match);
@@ -328,6 +348,12 @@ export class NetworkManager {
       
       this.game.playerTeam = data.team;
       this.game.weapons.setTeamWeapon(data.team);
+      
+      // Respawn locally to the server's approved coordinates
+      if (this.game.player) {
+        this.game.player.respawn(new THREE.Vector3(data.x, data.y, data.z));
+      }
+      
       this.game.startRunning();
     });
 
@@ -455,9 +481,11 @@ export class NetworkManager {
       const lobby = document.getElementById('lobby-screen');
       if (lobby) {
         lobby.classList.add('active');
+        const step0 = document.getElementById('lobby-step-0');
         const step1 = document.getElementById('lobby-step-1');
         const step2 = document.getElementById('lobby-step-2');
-        if (step1) step1.classList.add('active');
+        if (step0) step0.classList.add('active');
+        if (step1) step1.classList.remove('active');
         if (step2) step2.classList.remove('active');
       }
 
@@ -469,6 +497,43 @@ export class NetworkManager {
       if (this.game.player) {
         this.game.player.velocity.set(0, 0, 0);
       }
+    });
+
+    // 22. Map Changed Broadcast
+    this.socket.on('mapChanged', (data) => {
+      console.log('Map changed to:', data.map);
+      
+      // Update local obstacles lists dynamically!
+      this.game.obstacles = data.obstacles;
+      if (this.game.player) {
+        this.game.player.obstacles = data.obstacles;
+        this.game.player.setMapPhysics(data.map);
+      }
+
+      // Rebuild environmental geometry & textures
+      if (this.game.map) {
+        this.game.map.rebuildMap(data.map, data.obstacles);
+      }
+
+      // Clear old ammo pack meshes from Three.js scene
+      for (const id in this.ammoPackMeshes) {
+        const mesh = this.ammoPackMeshes[id];
+        if (mesh) this.scene.remove(mesh);
+      }
+      this.ammoPackMeshes = {};
+
+      // Draw the new ones!
+      if (data.ammoPacks) {
+        this.syncAmmoPacks(data.ammoPacks);
+      }
+
+      // Flash centered notification
+      this.flashStatusMessage('MAP CHANGED', `ARENA TRANSITIONED TO ${data.map.toUpperCase()}`, 'victory');
+    });
+
+    // 23. Chat Message Broadcast
+    this.socket.on('chatMessage', (data) => {
+      this.addChatMessage(data.senderName, data.senderTeam, data.text);
     });
   }
 
@@ -1531,7 +1596,7 @@ export class NetworkManager {
     });
 
     // Update count in upper left HUD
-    document.getElementById('hud-players-count').innerText = `${totalCount}/64`;
+    document.getElementById('hud-players-count').innerText = `${totalCount}/24`;
   }
 
   // Periodic network latency checker
@@ -1552,6 +1617,101 @@ export class NetworkManager {
   sendPlayerState(x, y, z, yaw, pitch, activeSlot) {
     if (!this.socket) return;
     this.socket.emit('playerMove', { x, y, z, yaw, pitch, activeSlot, reserveAmmo: this.game.weapons.reserveAmmo });
+  }
+
+  setupChatUI() {
+    const chatContainer = document.getElementById('hud-chat');
+    const chatInput = document.getElementById('hud-chat-input');
+
+    if (!chatInput) return;
+
+    window.addEventListener('keydown', (e) => {
+      // If user presses Enter
+      if (e.code === 'Enter') {
+        e.stopPropagation();
+
+        // If we are currently NOT playing, ignore
+        if (!this.game.isRunning) return;
+
+        const isChatting = chatContainer.classList.contains('active');
+
+        if (!isChatting) {
+          // Open Chat
+          chatContainer.classList.add('active');
+          chatInput.value = '';
+          chatInput.focus();
+        } else {
+          // Close and Send Chat
+          const text = chatInput.value.trim();
+          if (text.length > 0) {
+            this.socket.emit('chatMessage', { text: text });
+          }
+          chatInput.value = '';
+          chatInput.blur();
+          chatContainer.classList.remove('active');
+
+          // Refocus canvas/game screen to resume pointer input
+          if (this.game.canvas) {
+            this.game.canvas.focus();
+            this.game.canvas.requestPointerLock();
+          }
+        }
+      }
+    });
+
+    // Also bind Escape key to cancel typing
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') {
+        e.stopPropagation();
+        chatInput.value = '';
+        chatInput.blur();
+        chatContainer.classList.remove('active');
+        if (this.game.canvas) this.game.canvas.requestPointerLock();
+      }
+    });
+  }
+
+  addChatMessage(sender, team, text) {
+    const chatMsgsContainer = document.getElementById('hud-chat-messages');
+    if (!chatMsgsContainer) return;
+
+    // Create message element
+    const msgDiv = document.createElement('div');
+    msgDiv.className = `hud-chat-msg ${team === 'engineers' ? 'eng' : 'mgr'}`;
+
+    // Sender node
+    const senderSpan = document.createElement('span');
+    senderSpan.className = `hud-chat-sender ${team}`;
+    senderSpan.innerText = `${sender}:`;
+
+    // Text node
+    const textSpan = document.createElement('span');
+    textSpan.className = 'hud-chat-text';
+    textSpan.innerText = text;
+
+    msgDiv.appendChild(senderSpan);
+    msgDiv.appendChild(textSpan);
+
+    chatMsgsContainer.appendChild(msgDiv);
+
+    // Limit to max 6 messages
+    while (chatMsgsContainer.children.length > 6) {
+      chatMsgsContainer.removeChild(chatMsgsContainer.firstChild);
+    }
+
+    // Auto-scroll to bottom of chat
+    chatMsgsContainer.scrollTop = chatMsgsContainer.scrollHeight;
+
+    // Disappear after 10 seconds (10000ms) with a nice CSS fade-out transition
+    setTimeout(() => {
+      msgDiv.classList.add('fade-out');
+      // Remove from DOM after fade-out transition completes
+      setTimeout(() => {
+        if (msgDiv.parentNode === chatMsgsContainer) {
+          chatMsgsContainer.removeChild(msgDiv);
+        }
+      }, 500); // 500ms transition time matching CSS
+    }, 10000);
   }
 
   dispose() {
