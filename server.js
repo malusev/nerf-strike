@@ -1,0 +1,883 @@
+/**
+ * server.js - Authoritative Multiplayer Game Server (Updated with Melee, Water Balloons, Ammo Pickups & Solid Walls)
+ * Hosts Express file server, Socket.io WebSockets, and runs the physics & round loop.
+ */
+
+import express from 'express';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import os from 'os';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const httpServer = createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST']
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+
+// Serve static files from the root directory
+app.use(express.static(__dirname));
+
+// Fallback to serving index.html
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+// --- GAME CONFIGURATION ---
+const MAP_SIZE = 60; // -30 to 30
+const DART_DAMAGE = 20; // 5 hits to eliminate
+const GRAVITY = 7.0; // Custom lower gravity for satisfying nerf dart arc
+const BALLOON_GRAVITY = 11.0; // Water balloons drop faster (heavier)
+
+// Map collision obstacles (AABBs)
+const obstacles = [
+  // Outer Boundaries
+  { name: 'South Wall', min: { x: -31, y: 0, z: 30 }, max: { x: 31, y: 10, z: 31 } },
+  { name: 'North Wall', min: { x: -31, y: 0, z: -31 }, max: { x: 31, y: 10, z: -30 } },
+  { name: 'West Wall',  min: { x: -31, y: 0, z: -31 }, max: { x: -30, y: 10, z: 31 } },
+  { name: 'East Wall',  min: { x: 30, y: 0, z: -31 }, max: { x: 31, y: 10, z: 31 } },
+
+  // Center Server Room Arch (Tall Obstacle)
+  { name: 'Center Core', min: { x: -3, y: 0, z: -3 }, max: { x: 3, y: 6, z: 3 } },
+  { name: 'Center Left Wing', min: { x: -10, y: 0, z: -2 }, max: { x: -5, y: 4, z: 2 } },
+  { name: 'Center Right Wing', min: { x: 5, y: 0, z: -2 }, max: { x: 10, y: 4, z: 2 } },
+
+  // Scattered Blocks / Cover points (Engineers Hardware vs Managers Desks)
+  { name: 'Crate NW', min: { x: -16, y: 0, z: -16 }, max: { x: -12, y: 3, z: -12 } }, // Filing Cabinet stack
+  { name: 'Crate NE', min: { x: 12, y: 0, z: -16 }, max: { x: 16, y: 3, z: -12 } },  // Whiteboard stand
+  { name: 'Crate SW', min: { x: -16, y: 0, z: 12 }, max: { x: -12, y: 3, z: 16 } },  // Server rack stack
+  { name: 'Crate SE', min: { x: 12, y: 0, z: 12 }, max: { x: 16, y: 3, z: 16 } },   // Hardware storage box
+
+  // Midfield defensive walls
+  { name: 'Shield North', min: { x: -4, y: 0, z: -14 }, max: { x: 4, y: 2.5, z: -12.5 } },
+  { name: 'Shield South', min: { x: -4, y: 0, z: 12.5 }, max: { x: 4, y: 2.5, z: 14 } },
+  
+  // Left and Right flank barriers
+  { name: 'Pillar Left', min: { x: -22, y: 0, z: -4 }, max: { x: -19, y: 5, z: 4 } },
+  { name: 'Pillar Right', min: { x: 19, y: 0, z: -4 }, max: { x: 22, y: 5, z: 4 } }
+];
+
+// --- GAME SERVER STATE ---
+let players = {};   // socket.id -> player state
+let darts = [];     // Active nerf projectiles
+let balloons = [];  // Active water balloon projectiles
+let ammoPacks = [   // 4 static spinning ammo packs distributed symmetrically
+  { id: 'pack1', x: -18, y: 0.5, z: 0, active: true, respawnTimer: 0 },
+  { id: 'pack2', x: 18, y: 0.5, z: 0, active: true, respawnTimer: 0 },
+  { id: 'pack3', x: 0, y: 0.5, z: -18, active: true, respawnTimer: 0 },
+  { id: 'pack4', x: 0, y: 0.5, z: 18, active: true, respawnTimer: 0 }
+];
+
+let match = {
+  scoreEng: 0,
+  scoreMgr: 0,
+  roundState: 'waiting', // 'waiting', 'active', 'ended'
+  roundTime: 120,        // 2 minutes per round
+  roundNumber: 1,
+  statusMessage: 'WAITING FOR EMPLOYEES',
+  statusSub: 'Need at least 2 players to start'
+};
+
+let lastTickTime = Date.now();
+
+// --- HELPER: Random range ---
+function randomRange(min, max) {
+  return Math.random() * (max - min) + min;
+}
+
+// --- HELPER: Get Spawns ---
+function getSpawnPoint(team) {
+  if (team === 'engineers') {
+    return {
+      x: randomRange(-15, 15),
+      y: 0,
+      z: randomRange(22, 26)
+    };
+  } else {
+    return {
+      x: randomRange(-15, 15),
+      y: 0,
+      z: randomRange(-26, -22)
+    };
+  }
+}
+
+// Check AABB collision of a point
+function checkPointCollision(p) {
+  for (const obs of obstacles) {
+    if (p.x >= obs.min.x && p.x <= obs.max.x &&
+        p.y >= obs.min.y && p.y <= obs.max.y &&
+        p.z >= obs.min.z && p.z <= obs.max.z) {
+      return obs;
+    }
+  }
+  // Ground check
+  if (p.y <= 0) {
+    return { name: 'Ground' };
+  }
+  return null;
+}
+
+// Check cylinder collision against obstacles (radius 0.75, height 2.0)
+function checkCylinderCollision(x, y, z) {
+  const r = 0.75;
+  const h = 2.0;
+  const testMinY = y;
+  const testMaxY = y + h;
+
+  for (const obs of obstacles) {
+    if (testMaxY >= obs.min.y && testMinY <= obs.max.y) {
+      const closestX = Math.max(obs.min.x, Math.min(x, obs.max.x));
+      const closestZ = Math.max(obs.min.z, Math.min(z, obs.max.z));
+
+      const dx = x - closestX;
+      const dz = z - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < r * r) {
+        return obs;
+      }
+    }
+  }
+
+  // boundary limit check
+  if (Math.abs(x) > 29.5 || Math.abs(z) > 29.5) {
+    return { name: 'Boundary' };
+  }
+
+  return null;
+}
+
+// Check team elimination status
+function checkRoundEndConditions() {
+  if (match.roundState !== 'active') return;
+
+  const engs = Object.values(players).filter(p => p.team === 'engineers');
+  const mgrs = Object.values(players).filter(p => p.team === 'managers');
+
+  if (engs.length === 0 || mgrs.length === 0) return;
+
+  const aliveEngs = engs.filter(p => p.status === 'alive');
+  const aliveMgrs = mgrs.filter(p => p.status === 'alive');
+
+  if (aliveEngs.length === 0) {
+    endRound('managers', 'ALL ENGINEERS ELIMINATED');
+  } else if (aliveMgrs.length === 0) {
+    endRound('engineers', 'ALL MANAGERS ELIMINATED');
+  }
+}
+
+function startRound() {
+  match.roundState = 'active';
+  match.roundTime = 120;
+  match.statusMessage = 'ROUND ' + match.roundNumber;
+  match.statusSub = 'ELIMINATE THE OPPOSING DEPARTMENT!';
+  darts = [];
+  balloons = [];
+
+  // Reset and respawn all players
+  for (const id in players) {
+    const p = players[id];
+    const spawn = getSpawnPoint(p.team);
+    p.x = spawn.x;
+    p.y = spawn.y;
+    p.z = spawn.z;
+    p.health = 100;
+    p.status = 'alive';
+    p.activeSlot = 1;
+    p.reserveAmmo = 20;
+  }
+
+  io.emit('roundStart', {
+    match,
+    players
+  });
+}
+
+function endRound(winner, reason) {
+  match.roundState = 'ended';
+  let title = 'ROUND DRAW';
+  let subtitle = reason || 'Time expired!';
+
+  if (winner === 'engineers') {
+    match.scoreEng++;
+    title = 'ENGINEERS WIN';
+    subtitle = reason || 'Managers eliminated.';
+  } else if (winner === 'managers') {
+    match.scoreMgr++;
+    title = 'MANAGERS WIN';
+    subtitle = reason || 'Engineers sidelined.';
+  }
+
+  match.statusMessage = title;
+  match.statusSub = subtitle;
+  match.roundNumber++;
+
+  io.emit('roundEnd', {
+    winner,
+    match,
+    players
+  });
+
+  // Check if one team reaches 21 wins to end the match
+  const matchEnded = (match.scoreEng >= 21 || match.scoreMgr >= 21);
+
+  if (matchEnded) {
+    match.roundState = 'matchEnded';
+    const finalWinner = match.scoreEng >= 21 ? 'engineers' : 'managers';
+    match.statusMessage = finalWinner.toUpperCase() + ' WIN THE MATCH!';
+    match.statusSub = '21 Wins reached!';
+
+    // Calculate top 3 best players across both teams based on kills (and deaths as a tie-breaker)
+    const topPlayers = Object.values(players)
+      .filter(p => p.team === 'engineers' || p.team === 'managers')
+      .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+      .slice(0, 3)
+      .map(p => ({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        kills: p.kills,
+        deaths: p.deaths
+      }));
+
+    io.emit('matchEnd', {
+      winner: finalWinner,
+      match,
+      topPlayers,
+      players
+    });
+
+    // Automatically reset back to 0 and start again after 15 seconds
+    setTimeout(() => {
+      // Reset match scores and state
+      match.scoreEng = 0;
+      match.scoreMgr = 0;
+      match.roundNumber = 1;
+
+      // Reset all player stats
+      for (const id in players) {
+        const p = players[id];
+        p.kills = 0;
+        p.deaths = 0;
+        p.health = 100;
+        p.status = 'dead'; // puts them back in lobby/spawn selection state
+      }
+
+      const activeCount = Object.values(players).filter(p => p.team === 'engineers' || p.team === 'managers').length;
+      if (activeCount >= 2) {
+        startRound();
+      } else {
+        match.roundState = 'waiting';
+        match.statusMessage = 'WAITING FOR EMPLOYEES';
+        match.statusSub = 'Need at least 2 players to start';
+        io.emit('stateUpdate', { match, players, darts, balloons, ammoPacks });
+      }
+
+      io.emit('matchReset', {
+        match,
+        players
+      });
+    }, 15000);
+
+    return; // Prevent standard 5-second round restart timer
+  }
+
+  setTimeout(() => {
+    const activeCount = Object.values(players).filter(p => p.team === 'engineers' || p.team === 'managers').length;
+
+    if (activeCount >= 2) {
+      startRound();
+    } else {
+      match.roundState = 'waiting';
+      match.statusMessage = 'WAITING FOR EMPLOYEES';
+      match.statusSub = 'Need at least 2 players to start';
+      io.emit('stateUpdate', { match, players, darts, balloons, ammoPacks });
+    }
+  }, 5000);
+}
+
+// Detonates a water balloon projectile
+function detonateBalloon(balloon) {
+  const radius = 5.0; // 5 units explosion range
+  const maxDamage = 45;
+
+  io.emit('balloonExplode', {
+    x: balloon.x,
+    y: balloon.y,
+    z: balloon.z,
+    team: balloon.team
+  });
+
+  // Calculate and apply damage to surrounding players
+  for (const id in players) {
+    const p = players[id];
+    if (p.status !== 'alive') continue;
+
+    // Friendly fire check (damage self and enemies only)
+    if (p.team === balloon.team && p.id !== balloon.ownerId) continue;
+
+    const dx = p.x - balloon.x;
+    const dy = (p.y + 1.0) - balloon.y; // check player center
+    const dz = p.z - balloon.z;
+    const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+    if (dist < radius) {
+      // Linear falloff damage
+      const damage = Math.round(maxDamage * (1.0 - dist / radius));
+      if (damage > 0) {
+        p.health = Math.max(p.health - damage, 0);
+
+        if (p.health <= 0) {
+          p.status = 'dead';
+          const killer = players[balloon.ownerId];
+          if (killer && killer.id !== p.id) killer.kills++;
+          p.deaths++;
+
+          io.emit('killMessage', {
+            killer: killer ? killer.name : 'Water Balloon',
+            killerTeam: killer ? killer.team : 'engineers',
+            victim: p.name,
+            victimTeam: p.team,
+            weapon: 'Water Balloon'
+          });
+
+          checkRoundEndConditions();
+        } else {
+          io.to(p.id).emit('damageReceived', {
+            health: p.health,
+            shooterId: balloon.ownerId
+          });
+        }
+      }
+    }
+  }
+}
+
+// --- SERVER PHYSICS TICK (60 FPS) ---
+function gamePhysicsTick() {
+  const now = Date.now();
+  const dt = Math.min((now - lastTickTime) / 1000, 0.1);
+  lastTickTime = now;
+
+  // 1. Process active nerf darts
+  let remainingDarts = [];
+  for (const dart of darts) {
+    dart.vy -= GRAVITY * dt;
+    dart.x += dart.vx * dt;
+    dart.y += dart.vy * dt;
+    dart.z += dart.vz * dt;
+    dart.life -= dt;
+
+    if (Math.abs(dart.x) > MAP_SIZE || Math.abs(dart.z) > MAP_SIZE || dart.y < -5 || dart.life <= 0) {
+      continue;
+    }
+
+    // A. Prioritize player hitboxes FIRST to avoid wall/ground collision interception near structures
+    let playerHit = false;
+    for (const id in players) {
+      const p = players[id];
+      if (p.status !== 'alive' || id === dart.ownerId || p.team === dart.team) continue;
+
+      const dx = dart.x - p.x;
+      const dz = dart.z - p.z;
+      const horizontalDistSq = dx * dx + dz * dz;
+
+      // Generous hitbox (radius 0.9, height -0.2 to 2.2) to ensure hits register reliably
+      if (horizontalDistSq < 0.81 && dart.y >= p.y - 0.2 && dart.y <= p.y + 2.2) {
+        playerHit = true;
+        p.health = Math.max(p.health - DART_DAMAGE, 0);
+        
+        io.emit('dartHit', {
+          x: dart.x, y: dart.y, z: dart.z,
+          type: 'player',
+          targetId: p.id,
+          shooterId: dart.ownerId
+        });
+
+        if (p.health <= 0) {
+          p.status = 'dead';
+          const killer = players[dart.ownerId];
+          if (killer) killer.kills++;
+          p.deaths++;
+
+          io.emit('killMessage', {
+            killer: killer ? killer.name : 'Blaster',
+            killerTeam: killer ? killer.team : 'engineers',
+            victim: p.name,
+            victimTeam: p.team,
+            weapon: 'Nerf Blaster'
+          });
+
+          checkRoundEndConditions();
+        } else {
+          io.to(p.id).emit('damageReceived', {
+            health: p.health,
+            shooterId: dart.ownerId
+          });
+        }
+        break;
+      }
+    }
+
+    if (playerHit) {
+      continue;
+    }
+
+    // B. Check wall/ground obstacles ONLY if no player was hit
+    const hitObj = checkPointCollision(dart);
+    if (hitObj) {
+      io.emit('dartHit', {
+        x: dart.x, y: dart.y, z: dart.z,
+        type: 'wall'
+      });
+      continue;
+    }
+
+    remainingDarts.push(dart);
+  }
+  darts = remainingDarts;
+
+  // 2. Process active water balloons
+  let remainingBalloons = [];
+  for (const b of balloons) {
+    b.vy -= BALLOON_GRAVITY * dt;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.z += b.vz * dt;
+    b.life -= dt;
+
+    if (Math.abs(b.x) > MAP_SIZE || Math.abs(b.z) > MAP_SIZE || b.y < -5 || b.life <= 0) {
+      continue;
+    }
+
+    // A. Prioritize player hitboxes FIRST
+    let bHit = false;
+    for (const id in players) {
+      const p = players[id];
+      if (p.status !== 'alive' || id === b.ownerId || p.team === b.team) continue;
+
+      const dx = b.x - p.x;
+      const dz = b.z - p.z;
+      const horizontalDistSq = dx*dx + dz*dz;
+
+      // Generous balloon direct-impact hitbox
+      if (horizontalDistSq < 0.81 && b.y >= p.y - 0.2 && b.y <= p.y + 2.2) {
+        bHit = true;
+        detonateBalloon(b);
+        break;
+      }
+    }
+
+    if (bHit) {
+      continue;
+    }
+
+    // B. Check wall/ground obstacles ONLY if no player was hit
+    const hitObj = checkPointCollision(b);
+    if (hitObj) {
+      detonateBalloon(b);
+      continue;
+    }
+
+    remainingBalloons.push(b);
+  }
+  balloons = remainingBalloons;
+
+  // 3. Update Ammo Packs respawn and check pickups
+  for (const pack of ammoPacks) {
+    if (!pack.active) {
+      pack.respawnTimer -= dt;
+      if (pack.respawnTimer <= 0) {
+        pack.active = true;
+        io.emit('ammoRespawned', { id: pack.id });
+      }
+    } else {
+      for (const id in players) {
+        const p = players[id];
+        if (p.status !== 'alive') continue;
+
+        // Skip if holding ammo is already at limit of 20
+        const currentReserve = p.reserveAmmo !== undefined ? p.reserveAmmo : 20;
+        if (currentReserve >= 20) continue;
+
+        const dx = p.x - pack.x;
+        const dz = p.z - pack.z;
+        const distSq = dx*dx + dz*dz;
+
+        // Generous pickup detection (within 2.5 horizontal units and 2.5 vertical units)
+        if (distSq < 6.25 && Math.abs(p.y - pack.y) < 2.5) {
+          pack.active = false;
+          pack.respawnTimer = 15.0; // 15 second delay
+
+          io.emit('ammoPickedUp', {
+            packId: pack.id,
+            playerId: p.id
+          });
+
+          // Send refill package to player
+          io.to(p.id).emit('ammoBonus', {
+            ammo: 20,
+            balloons: 1
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  // 4. Match clock tick
+  if (match.roundState === 'active') {
+    match.roundTime -= dt;
+    if (match.roundTime <= 0) {
+      match.roundTime = 0;
+      
+      const aliveEngs = Object.values(players).filter(p => p.team === 'engineers' && p.status === 'alive').length;
+      const aliveMgrs = Object.values(players).filter(p => p.team === 'managers' && p.status === 'alive').length;
+
+      if (aliveEngs > aliveMgrs) {
+        endRound('engineers', 'TIME EXPIRED - ENGINEERS OUT-VOTED');
+      } else if (aliveMgrs > aliveEngs) {
+        endRound('managers', 'TIME EXPIRED - MANAGERS OUT-BUDGETED');
+      } else {
+        endRound(null, 'TIME EXPIRED - DRAWN MEETING');
+      }
+    }
+  }
+}
+
+// --- NETWORK CLIENTS HANDLING ---
+io.on('connection', (socket) => {
+  if (Object.keys(players).length >= 64) {
+    socket.emit('joinRejected', { message: 'Server is full! (64 players maximum)' });
+    socket.disconnect(true);
+    return;
+  }
+
+  console.log(`[SOCKET CONNECT] New client: ${socket.id}`);
+
+  players[socket.id] = {
+    id: socket.id,
+    name: 'Spectator',
+    team: 'spectators',
+    x: 0, y: 0, z: 0,
+    yaw: 0, pitch: 0,
+    health: 100,
+    kills: 0, deaths: 0,
+    ping: 0,
+    status: 'dead',
+    activeSlot: 1,
+    reserveAmmo: 20
+  };
+
+  socket.emit('init', {
+    id: socket.id,
+    match,
+    players,
+    obstacles,
+    ammoPacks
+  });
+
+  socket.on('joinTeam', (data) => {
+    const p = players[socket.id];
+    if (!p) return;
+
+    const targetTeam = data.team;
+    if (targetTeam === 'engineers' || targetTeam === 'managers') {
+      const activePlayersCount = Object.values(players).filter(pl => pl.team === 'engineers' || pl.team === 'managers').length;
+      if (activePlayersCount >= 64) {
+        socket.emit('joinRejected', { message: 'Battle is full! (64 players maximum)' });
+        return;
+      }
+
+      const engineers = Object.values(players).filter(pl => pl.team === 'engineers' && pl.id !== socket.id).length;
+      const managers = Object.values(players).filter(pl => pl.team === 'managers' && pl.id !== socket.id).length;
+
+      if (targetTeam === 'engineers' && engineers - managers >= 2) {
+        socket.emit('joinRejected', { message: 'Engineers team has too many players! Choose Managers for team balance.' });
+        return;
+      }
+      if (targetTeam === 'managers' && managers - engineers >= 2) {
+        socket.emit('joinRejected', { message: 'Managers team has too many players! Choose Engineers for team balance.' });
+        return;
+      }
+    }
+
+    p.name = data.name.trim().substring(0, 12) || 'Employee';
+    p.team = data.team;
+    p.shape = data.shape || 'titan'; // Store shape selection
+    
+    const spawn = getSpawnPoint(p.team);
+    p.x = spawn.x;
+    p.y = spawn.y;
+    p.z = spawn.z;
+    p.yaw = 0;
+    p.pitch = 0;
+    p.health = 100;
+    p.status = 'alive';
+    p.activeSlot = 1;
+    p.reserveAmmo = 20;
+
+    console.log(`[TEAM JOIN] ${p.name} joined team ${p.team} (shape: ${p.shape})`);
+
+    // Let the specific joining client know they are approved
+    socket.emit('joinApproved', { team: p.team, shape: p.shape });
+
+    io.emit('playerJoined', {
+      player: p,
+      match
+    });
+
+    const activeCount = Object.values(players).filter(pl => pl.team === 'engineers' || pl.team === 'managers').length;
+
+    if (match.roundState === 'waiting' && activeCount >= 2) {
+      match.roundNumber = 1;
+      startRound();
+    }
+  });
+
+  // Authoritative movement receiver
+  socket.on('playerMove', (data) => {
+    const p = players[socket.id];
+    if (!p) return;
+
+    // SOLID WALL ENFORCEMENT: Server checks if player position falls inside any obstacle bounding box
+    const wallObstacle = checkCylinderCollision(data.x, data.y, data.z);
+    
+    if (wallObstacle && p.status === 'alive') {
+      // Wall hack rejected! Force the client back to their last valid recorded server-side position
+      socket.emit('forcePosition', { x: p.x, y: p.y, z: p.z });
+    } else {
+      p.x = data.x;
+      p.y = data.y;
+      p.z = data.z;
+    }
+    p.yaw = data.yaw;
+    p.pitch = data.pitch;
+    p.activeSlot = data.activeSlot || 1;
+    p.reserveAmmo = data.reserveAmmo !== undefined ? data.reserveAmmo : 20;
+  });
+
+  // Handle firing projectiles (darts and water balloons)
+  socket.on('shoot', (data) => {
+    const p = players[socket.id];
+    if (!p || p.status !== 'alive') return;
+
+    if (data.type === 'balloon') {
+      const speed = 25.0; // Water balloons travel slower and heavier
+      const b = {
+        id: Math.random().toString(36).substr(2, 9),
+        ownerId: socket.id,
+        team: p.team,
+        x: data.origin.x,
+        y: data.origin.y,
+        z: data.origin.z,
+        vx: data.dir.x * speed,
+        vy: data.dir.y * speed,
+        vz: data.dir.z * speed,
+        life: 4.0
+      };
+      balloons.push(b);
+
+      socket.broadcast.emit('playerShot', {
+        shooterId: socket.id,
+        origin: data.origin,
+        dir: data.dir,
+        team: p.team,
+        type: 'balloon'
+      });
+    } else {
+      // Standard Nerf Dart
+      const speed = 40.0;
+      const dart = {
+        id: Math.random().toString(36).substr(2, 9),
+        ownerId: socket.id,
+        team: p.team,
+        x: data.origin.x,
+        y: data.origin.y,
+        z: data.origin.z,
+        vx: data.dir.x * speed,
+        vy: data.dir.y * speed,
+        vz: data.dir.z * speed,
+        life: 5.0
+      };
+      darts.push(dart);
+
+      socket.broadcast.emit('playerShot', {
+        shooterId: socket.id,
+        origin: data.origin,
+        dir: data.dir,
+        team: p.team,
+        type: 'dart'
+      });
+    }
+  });
+
+  // Handle Melee Swing
+  socket.on('meleeSwing', () => {
+    const p = players[socket.id];
+    if (!p || p.status !== 'alive') return;
+
+    // More generous reach and dot product cone for satisfying melee registration
+    const reach = 3.2;
+    const damage = 50;
+
+    socket.broadcast.emit('playerMeleeSwing', { shooterId: socket.id });
+
+    // Check all other players for hit
+    for (const id in players) {
+      if (id === socket.id) continue;
+      const target = players[id];
+      if (target.status !== 'alive' || target.team === p.team) continue;
+
+      const dx = target.x - p.x;
+      const dy = target.y - p.y;
+      const dz = target.z - p.z;
+      const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+      if (dist <= reach) {
+        // Front-facing ~60 degree cone check using dot product
+        const fx = -Math.sin(p.yaw);
+        const fz = -Math.cos(p.yaw);
+        
+        const tx = dx / dist;
+        const tz = dz / dist;
+        const dot = fx * tx + fz * tz;
+
+        if (dot > 0.5) { // within aim cone (widened from 0.64)
+          target.health = Math.max(target.health - damage, 0);
+
+          io.emit('meleeHitConfirm', {
+            x: target.x,
+            y: target.y + 1.2,
+            z: target.z,
+            targetId: target.id,
+            shooterId: p.id
+          });
+
+          if (target.health <= 0) {
+            target.status = 'dead';
+            p.kills++;
+            target.deaths++;
+
+            io.emit('killMessage', {
+              killer: p.name,
+              killerTeam: p.team,
+              victim: target.name,
+              victimTeam: target.team,
+              weapon: 'Foam Stick'
+            });
+
+            checkRoundEndConditions();
+          } else {
+            io.to(target.id).emit('damageReceived', {
+              health: target.health,
+              shooterId: p.id
+            });
+          }
+          break; // hit first valid target
+        }
+      }
+    }
+  });
+
+  socket.on('pingLatency', (data) => {
+    const p = players[socket.id];
+    if (p) {
+      p.ping = data.ping;
+    }
+    socket.emit('pongLatency');
+  });
+
+  socket.on('disconnect', () => {
+    const p = players[socket.id];
+    if (p) {
+      console.log(`[DISCONNECT] Player left: ${p.name} (${socket.id})`);
+      io.emit('playerLeft', { id: socket.id });
+      delete players[socket.id];
+    }
+
+    const engs = Object.values(players).filter(p => p.team === 'engineers');
+    const mgrs = Object.values(players).filter(p => p.team === 'managers');
+
+    if (match.roundState === 'active' && (engs.length === 0 || mgrs.length === 0)) {
+      match.roundState = 'waiting';
+      match.statusMessage = 'WAITING FOR EMPLOYEES';
+      match.statusSub = 'One department went offline';
+      io.emit('stateUpdate', { match, players, darts, balloons, ammoPacks });
+    }
+  });
+});
+
+// Start physics update loop (60 FPS)
+setInterval(gamePhysicsTick, 1000 / 60);
+
+// Broadcast state update to all clients (45 FPS)
+setInterval(() => {
+  io.emit('stateUpdate', {
+    match,
+    players,
+    darts: darts.map(d => ({
+      id: d.id, x: d.x, y: d.y, z: d.z, team: d.team
+    })),
+    balloons: balloons.map(b => ({
+      id: b.id, x: b.x, y: b.y, z: b.z, team: b.team
+    })),
+    ammoPacks: ammoPacks.map(p => ({
+      id: p.id, active: p.active, x: p.x, y: p.y, z: p.z
+    }))
+  });
+}, 1000 / 45);
+
+// --- LOCAL IP DISCOVERY ---
+function printServerURLs() {
+  const interfaces = os.networkInterfaces();
+  const addresses = [];
+  
+  for (const name of Object.keys(interfaces)) {
+    for (const net of interfaces[name]) {
+      if (net.family === 'IPv4' && !net.internal) {
+        addresses.push({ name, address: net.address });
+      }
+    }
+  }
+
+  console.log('\n==================================================');
+  console.log('   🔫  NERF-STRIKE MULTIPLAYER HOST SERVER READY   ');
+  console.log('==================================================');
+  console.log(`  🌐  Localhost (This PC):  http://localhost:${PORT}`);
+  
+  if (addresses.length > 0) {
+    console.log('  🏠  Discovered Local Network IP Addresses:');
+    addresses.forEach(item => {
+      let label = 'Network Interface';
+      if (item.name.toLowerCase().includes('en0') || item.name.toLowerCase().includes('en1') || item.name.toLowerCase().includes('wlan')) {
+        label = 'Local Wi-Fi / LAN';
+      } else if (item.address.startsWith('100.')) {
+        label = 'VPN Tunnel / Tailscale';
+      } else if (item.address.startsWith('192.168.') || item.address.startsWith('10.')) {
+        label = 'Local LAN';
+      }
+      console.log(`      ↳  http://${item.address}:${PORT}  (${label} [${item.name}])`);
+    });
+  } else {
+    console.log('  🏠  Local Network Play: http://127.0.0.1:3000');
+  }
+  console.log('==================================================');
+  console.log('  👉  Invite other players on your Wi-Fi/Ethernet ');
+  console.log('      network to enter the Local Wi-Fi / LAN IP.');
+  console.log('==================================================\n');
+}
+
+httpServer.listen(PORT, '0.0.0.0', () => {
+  printServerURLs();
+});

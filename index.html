@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NERF-STRIKE // ENGINEERS VS MANAGERS</title>
+  <!-- Modern Premium Google Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <!-- WebGL Render Target -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Crosshair for aiming -->
+  <div id="crosshair">
+    <div class="dot"></div>
+    <div class="ring"></div>
+  </div>
+
+  <!-- Red flash overlay when taking damage -->
+  <div id="damage-vignette"></div>
+
+  <!-- Screen overlays -->
+  <div id="ui-container">
+    
+    <!-- Connection State -->
+    <div id="connecting-screen" class="overlay active">
+      <div class="loader-card glass">
+        <h1 class="logo glow-text">NERF-STRIKE</h1>
+        <div class="spinner"></div>
+        <p id="connection-status">Connecting to network host...</p>
+      </div>
+    </div>
+
+    <!-- Lobby / Team Selection -->
+    <div id="lobby-screen" class="overlay">
+      <div class="lobby-container glass">
+        <header class="lobby-header">
+          <h1 class="logo glow-text">NERF-STRIKE</h1>
+          <p class="subtitle">CHOOSE YOUR DEPT. GRAB YOUR BLASTER.</p>
+        </header>
+
+        <!-- Balance warning messages banner -->
+        <div id="lobby-error-container" class="lobby-error-container">
+          <div id="lobby-error-msg" class="lobby-error-msg"></div>
+        </div>
+
+        <!-- Step 1: Username Alias & Team Selection Cards -->
+        <div id="lobby-step-1" class="lobby-step active">
+          <div class="player-setup">
+            <div class="input-group">
+              <label for="username-input">EMPLOYEE ALIAS</label>
+              <input type="text" id="username-input" placeholder="Enter name..." maxlength="12" value="Player">
+            </div>
+          </div>
+
+          <div class="team-cards">
+            <!-- Engineers Team Card -->
+            <div id="select-engineers" class="team-card engineer-card">
+              <div class="card-glow"></div>
+              <div class="team-badge">ENG</div>
+              <h2>ENGINEERS</h2>
+              <p class="team-desc">Tired of status meetings. Ready to deploy physical logic. Armed with high-velocity modular blasters.</p>
+              <ul class="team-stats">
+                <li><span>Equipped:</span> Orange Blaster</li>
+                <li><span>Uniform:</span> Hard Hat & Utility Belt</li>
+                <li><span>Motto:</span> "It works on my machine."</li>
+              </ul>
+              <button class="join-btn eng-btn">DEPLOY</button>
+            </div>
+
+            <!-- Managers Team Card -->
+            <div id="select-managers" class="team-card manager-card">
+              <div class="card-glow"></div>
+              <div class="team-badge">MGR</div>
+              <h2>MANAGERS</h2>
+              <p class="team-desc">Ready to sync, circle back, and synergize. Armed with high-tech blue laser-style blasters.</p>
+              <ul class="team-stats">
+                <li><span>Equipped:</span> Blue Laser Blaster</li>
+                <li><span>Uniform:</span> Executive Glasses & Tie</li>
+                <li><span>Motto:</span> "Let's take this offline."</li>
+              </ul>
+              <button class="join-btn mgr-btn">SYNERGIZE</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: 3D Humanoid Shape Selection Deck -->
+        <div id="lobby-step-2" class="lobby-step">
+          <div class="shape-setup">
+            <label class="shape-label">CHOOSE YOUR AVATAR BODY SHAPE</label>
+            <div class="shape-options">
+              <div class="shape-card active" data-shape="titan">
+                <div class="shape-icon">🤖</div>
+                <div class="shape-info">
+                  <div class="shape-name">TITAN EXO-SUIT</div>
+                  <div class="shape-desc">Heavy robotic walking armor with bulky limbs.</div>
+                </div>
+              </div>
+              <div class="shape-card" data-shape="vector">
+                <div class="shape-icon">⚡</div>
+                <div class="shape-info">
+                  <div class="shape-name">VECTOR SHARD</div>
+                  <div class="shape-desc">Sleek cyber-ninja shard with athletic jointed legs.</div>
+                </div>
+              </div>
+              <div class="shape-card" data-shape="voxbot">
+                <div class="shape-icon">🎮</div>
+                <div class="shape-info">
+                  <div class="shape-name">VOX-BOT RETRO</div>
+                  <div class="shape-desc">Nostalgic voxel toy robot with rectangular limbs.</div>
+                </div>
+              </div>
+              <div class="shape-card" data-shape="hoverorb">
+                <div class="shape-icon">🔮</div>
+                <div class="shape-info">
+                  <div class="shape-name">HOVER DROID</div>
+                  <div class="shape-desc">Floating spherical drone with mechanical hand claws.</div>
+                </div>
+              </div>
+              <div class="shape-card" data-shape="octacore">
+                <div class="shape-icon">💎</div>
+                <div class="shape-info">
+                  <div class="shape-name">CRYSTAL GOLEM</div>
+                  <div class="shape-desc">Sharp prism golem with crystalline legs and halo.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="shape-join-block">
+            <button class="back-btn">← BACK TO TEAMS</button>
+            <button class="confirm-btn">ENTER BATTLE</button>
+          </div>
+        </div>
+
+        <div class="lobby-footer">
+          <p class="controls-guide">Controls: <span>W A S D</span> to Move • <span>SPACE</span> to Jump • <span>SHIFT</span> to Sprint • <span>LEFT CLICK</span> to Shoot • <span>R</span> to Reload • <span>TAB</span> for Scoreboard</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gameplay HUD (Heads-Up Display) -->
+    <div id="hud" class="hud-container">
+      
+      <!-- Top Left: Stats / Ping -->
+      <div class="hud-top-left glass-hud">
+        <div class="stat-row">
+          <span class="stat-label">PING:</span> <span id="hud-ping" class="stat-val">0ms</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">PLAYERS:</span> <span id="hud-players-count" class="stat-val">1/16</span>
+        </div>
+      </div>
+
+      <!-- Top Center: Match Status & Scores -->
+      <div id="match-status" class="hud-top-center glass-hud">
+        <div class="score-team engineers">
+          <div class="team-name">ENGINEERS</div>
+          <div id="score-eng" class="team-score">0</div>
+        </div>
+        <div class="match-time-container">
+          <div id="match-timer" class="match-timer">02:00</div>
+          <div id="match-round-state" class="match-state">ROUND 1</div>
+        </div>
+        <div class="score-team managers">
+          <div id="score-mgr" class="team-score">0</div>
+          <div class="team-name">MANAGERS</div>
+        </div>
+      </div>
+
+      <!-- Top Right: Kill Feed -->
+      <div id="kill-feed" class="kill-feed-container">
+        <!-- Dynmically populated kill notifications -->
+      </div>
+
+      <!-- Bottom Left: Health Status -->
+      <div class="hud-bottom-left glass-hud">
+        <div class="health-icon">✚</div>
+        <div class="health-bar-container">
+          <div id="health-bar" class="health-bar-fill" style="width: 100%;"></div>
+        </div>
+        <div class="health-val-container">
+          <span id="health-value" class="health-value">100</span><span class="health-max">/100</span>
+        </div>
+      </div>
+
+      <!-- Bottom Right: Weapon & Ammo -->
+      <div class="hud-bottom-right glass-hud">
+        <div class="weapon-details">
+          <div id="hud-weapon-name" class="weapon-name">NERF BLASTER</div>
+          <div class="ammo-container">
+            <span id="ammo-clip" class="ammo-val">10</span>
+            <span class="ammo-slash">/</span>
+            <span id="ammo-reserve" class="ammo-val-max">20</span>
+          </div>
+        </div>
+        <!-- Dart visual ticks -->
+        <div id="ammo-dart-ticks" class="dart-ticks">
+          <!-- Dynamically filled with tick marks -->
+        </div>
+      </div>
+
+      <!-- Bottom Center: Weapon Deck / Slot selection -->
+      <div id="weapon-slots">
+        <div class="weapon-slot active" id="weapon-slot-1">
+          <div class="slot-num">1</div>
+          <div class="slot-label">BLASTER</div>
+        </div>
+        <div class="weapon-slot" id="weapon-slot-2">
+          <div class="slot-num">2</div>
+          <div class="slot-label">STICK</div>
+        </div>
+        <div class="weapon-slot" id="weapon-slot-3">
+          <div class="slot-num">3</div>
+          <div class="slot-label">BALLOON</div>
+        </div>
+      </div>
+
+      <!-- Center: Message Flash (e.g. "ROUND START", "YOU DIED", etc.) -->
+      <div id="flash-message" class="flash-message">
+        <h1 id="flash-title">GET READY</h1>
+        <p id="flash-subtitle">MATCH STARTING SOON</p>
+      </div>
+
+      <!-- Center-Bottom: Reload Prompt -->
+      <div id="reload-prompt" class="hud-prompt">PRESS R TO RELOAD</div>
+    </div>
+
+    <!-- Scoreboard (Visible on TAB hold) -->
+    <div id="scoreboard-overlay" class="overlay">
+      <div class="scoreboard-container glass">
+        <header class="scoreboard-header">
+          <h2 class="glow-text">NERF-STRIKE SCOREBOARD</h2>
+          <div class="scoreboard-summary">
+            <div class="summary-eng">ENGINEERS: <span id="sb-score-eng">0</span></div>
+            <div class="summary-separator">•</div>
+            <div class="summary-mgr">MANAGERS: <span id="sb-score-mgr">0</span></div>
+          </div>
+        </header>
+
+        <div class="scoreboard-tables">
+          <!-- Engineers Table -->
+          <div class="scoreboard-team-section engineer-section">
+            <h3 class="team-title eng-text">ENGINEERS</h3>
+            <table class="scoreboard-table">
+              <thead>
+                <tr>
+                  <th>EMPLOYEE</th>
+                  <th>KILLS</th>
+                  <th>DEATHS</th>
+                  <th>PING</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="sb-eng-list">
+                <!-- Filled dynamically -->
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Managers Table -->
+          <div class="scoreboard-team-section manager-section">
+            <h3 class="team-title mgr-text">MANAGERS</h3>
+            <table class="scoreboard-table">
+              <thead>
+                <tr>
+                  <th>EMPLOYEE</th>
+                  <th>KILLS</th>
+                  <th>DEATHS</th>
+                  <th>PING</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="sb-mgr-list">
+                <!-- Filled dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Match Over / Victory Podium Screen -->
+    <div id="gameover-screen" class="overlay">
+      <div class="gameover-container glass">
+        <header class="gameover-header">
+          <h1 id="gameover-winner-title" class="logo glow-text">ENGINEERS WIN THE MATCH!</h1>
+          <p class="subtitle">FINAL SCORE REVEALED • 21 POINTS REACHED</p>
+        </header>
+
+        <div class="podium-section">
+          <h2 class="podium-title">🏆 TOP EMPLOYEES OF THE MATCH 🏆</h2>
+          <div class="podium-slots">
+            <!-- 2nd Place -->
+            <div class="podium-slot silver" id="podium-2">
+              <div class="podium-rank">2nd</div>
+              <div class="podium-avatar">🥈</div>
+              <div class="podium-name" id="podium-2-name">-</div>
+              <div class="podium-score" id="podium-2-score">0 Kills</div>
+              <div class="podium-team" id="podium-2-team">-</div>
+            </div>
+            
+            <!-- 1st Place -->
+            <div class="podium-slot gold" id="podium-1">
+              <div class="podium-crown">👑</div>
+              <div class="podium-rank">1st</div>
+              <div class="podium-avatar">🥇</div>
+              <div class="podium-name" id="podium-1-name">-</div>
+              <div class="podium-score" id="podium-1-score">0 Kills</div>
+              <div class="podium-team" id="podium-1-team">-</div>
+            </div>
+
+            <!-- 3rd Place -->
+            <div class="podium-slot bronze" id="podium-3">
+              <div class="podium-rank">3rd</div>
+              <div class="podium-avatar">🥉</div>
+              <div class="podium-name" id="podium-3-name">-</div>
+              <div class="podium-score" id="podium-3-score">0 Kills</div>
+              <div class="podium-team" id="podium-3-team">-</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="gameover-footer">
+          <p id="gameover-timer">Next match starting in 15s...</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bootstrapping main client JS -->
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

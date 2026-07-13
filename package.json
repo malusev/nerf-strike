@@ -1,0 +1,23 @@
+{
+  "name": "nerf-strike",
+  "version": "1.0.0",
+  "description": "3D Multiplayer Counter-Strike clone with Nerf Guns and Engineers vs. Managers theme",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "keywords": [
+    "threejs",
+    "multiplayer",
+    "fps",
+    "socketio",
+    "nerf"
+  ],
+  "author": "Antigravity",
+  "license": "MIT"
+}
