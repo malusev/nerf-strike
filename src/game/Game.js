@@ -85,7 +85,7 @@ export class Game {
       }
 
       // Weapon selection slot trigger
-      if ((e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') && this.isRunning && !this.player.isDead) {
+      if ((e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') && this.isRunning && !this.player.isDead) {
         const slot = parseInt(e.code.replace('Digit', ''));
         this.weapons.switchSlot(slot);
       }

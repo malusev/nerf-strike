@@ -31,16 +31,24 @@ export class WeaponsSystem {
     this.swingProgress = 0;
 
     // Weapon stats / state
-    this.maxClip = 10;
-    this.clipAmmo = 10;
-    this.reserveAmmo = 20;
-    
     this.isReloading = false;
     this.isShooting = false;
     
-    this.fireRate = 220; // ms between shots
     this.lastFireTime = 0;
     this.reloadDuration = 1500; // ms
+
+    // Primary weapon stats
+    this.primaryMaxClip = 10;
+    this.primaryClip = 10;
+    this.primaryReserve = 20;
+    this.primaryFireRate = 220; // ms
+
+    // Secondary weapon stats
+    this.secondaryWeaponType = 'smg';
+    this.secondaryMaxClip = 30;
+    this.secondaryClip = 30;
+    this.secondaryReserve = 60;
+    this.secondaryFireRate = 110; // ms
 
     // Animation targets (for smooth lerping)
     this.restingPos = new THREE.Vector3(0.32, -0.35, -0.62);
@@ -54,6 +62,24 @@ export class WeaponsSystem {
     this.swayY = 0;
     
     this.init();
+  }
+
+  get clipAmmo() {
+    return this.activeSlot === 1 ? this.primaryClip : (this.activeSlot === 2 ? this.secondaryClip : 0);
+  }
+  set clipAmmo(val) {
+    if (this.activeSlot === 1) this.primaryClip = val;
+    else if (this.activeSlot === 2) this.secondaryClip = val;
+  }
+  get reserveAmmo() {
+    return this.activeSlot === 1 ? this.primaryReserve : (this.activeSlot === 2 ? this.secondaryReserve : 0);
+  }
+  set reserveAmmo(val) {
+    if (this.activeSlot === 1) this.primaryReserve = val;
+    else if (this.activeSlot === 2) this.secondaryReserve = val;
+  }
+  get maxClip() {
+    return this.activeSlot === 1 ? this.primaryMaxClip : (this.activeSlot === 2 ? this.secondaryMaxClip : 0);
   }
 
   init() {
@@ -99,27 +125,42 @@ export class WeaponsSystem {
 
   updateMeshVisibilities() {
     if (this.blasterMesh) this.blasterMesh.visible = (this.activeSlot === 1);
-    if (this.stickMesh) this.stickMesh.visible = (this.activeSlot === 2);
-    if (this.balloonMesh) this.balloonMesh.visible = (this.activeSlot === 3 && this.balloonsRemaining > 0);
+    if (this.secondaryMesh) this.secondaryMesh.visible = (this.activeSlot === 2);
+    if (this.stickMesh) this.stickMesh.visible = (this.activeSlot === 3);
+    if (this.balloonMesh) this.balloonMesh.visible = (this.activeSlot === 4 && this.balloonsRemaining > 0);
   }
 
-  // Builds the appropriate 3D blaster mesh based on team
-  setTeamWeapon(team) {
-    if (this.currentTeam === team) return;
+  // Builds the appropriate 3D blaster meshes based on team and selected secondary weapon
+  setTeamWeapon(team, secondaryWeapon) {
+    if (this.currentTeam === team && this.secondaryWeaponType === secondaryWeapon) return;
     this.currentTeam = team;
+    this.secondaryWeaponType = secondaryWeapon || 'smg';
 
     // Clear existing weapon meshes
     if (this.blasterMesh) this.weaponGroup.remove(this.blasterMesh);
+    if (this.secondaryMesh) this.weaponGroup.remove(this.secondaryMesh);
     if (this.stickMesh) this.weaponGroup.remove(this.stickMesh);
     if (this.balloonMesh) this.weaponGroup.remove(this.balloonMesh);
 
     this.blasterMesh = new THREE.Group();
-
     if (team === 'engineers') {
       this.buildEngineerBlaster();
     } else {
       this.buildManagerBlaster();
     }
+
+    // Build chosen secondary weapon mesh
+    this.secondaryMesh = new THREE.Group();
+    if (this.secondaryWeaponType === 'shotgun') {
+      this.buildShotgun(team);
+    } else if (this.secondaryWeaponType === 'assault') {
+      this.buildAssault(team);
+    } else {
+      this.buildSMG(team);
+    }
+
+    // Setup custom secondary stats
+    this.setupSecondaryWeaponStats();
 
     // Enable shadows on weapon components
     this.blasterMesh.traverse(child => {
@@ -128,8 +169,15 @@ export class WeaponsSystem {
         child.receiveShadow = true;
       }
     });
+    this.secondaryMesh.traverse(child => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
 
     this.weaponGroup.add(this.blasterMesh);
+    this.weaponGroup.add(this.secondaryMesh);
 
     // Build alternative weapons
     this.buildMeleeStick();
@@ -137,6 +185,188 @@ export class WeaponsSystem {
 
     this.updateMeshVisibilities();
     this.updateHUD();
+  }
+
+  setupSecondaryWeaponStats() {
+    if (this.secondaryWeaponType === 'shotgun') {
+      this.secondaryMaxClip = 5;
+      this.secondaryClip = 5;
+      this.secondaryReserve = 10;
+      this.secondaryFireRate = 800; // Slower fire rate for heavy pump shotgun
+    } else if (this.secondaryWeaponType === 'assault') {
+      this.secondaryMaxClip = 20;
+      this.secondaryClip = 20;
+      this.secondaryReserve = 40;
+      this.secondaryFireRate = 180; // Slower than SMG, faster than blaster
+    } else { // smg
+      this.secondaryMaxClip = 30;
+      this.secondaryClip = 30;
+      this.secondaryReserve = 60;
+      this.secondaryFireRate = 110; // Very fast fire rate
+    }
+  }
+
+  buildShotgun(team) {
+    const weaponNoise = this.generateWeaponNoiseTexture();
+    const color = team === 'engineers' ? 0xff5500 : 0x1a2d42;
+    const trimColor = team === 'engineers' ? 0xffcc00 : 0x00f0ff;
+
+    // Shotgun Body (Wide, robust box)
+    const bodyGeom = new THREE.BoxGeometry(0.12, 0.16, 0.42);
+    const bodyMat = new THREE.MeshStandardMaterial({ 
+      color: color, 
+      roughness: 0.5,
+      bumpMap: weaponNoise,
+      bumpScale: 0.006
+    });
+    const body = new THREE.Mesh(bodyGeom, bodyMat);
+    body.position.set(0, 0, 0);
+    this.secondaryMesh.add(body);
+
+    // Dual stacked barrels (Grey cylinder pipes)
+    const barrelGeom = new THREE.CylinderGeometry(0.024, 0.024, 0.32, 8);
+    const greyMat = new THREE.MeshStandardMaterial({ color: 0x555555, metalness: 0.8, roughness: 0.3 });
+    
+    // Top barrel
+    const topBarrel = new THREE.Mesh(barrelGeom, greyMat);
+    topBarrel.rotation.x = Math.PI / 2;
+    topBarrel.position.set(0, 0.04, -0.28);
+    this.secondaryMesh.add(topBarrel);
+
+    // Bottom barrel
+    const botBarrel = topBarrel.clone();
+    botBarrel.position.y = -0.02;
+    this.secondaryMesh.add(botBarrel);
+
+    // Pump handle underneath (bulky dark grey box)
+    const pumpGeom = new THREE.BoxGeometry(0.1, 0.05, 0.18);
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
+    const pump = new THREE.Mesh(pumpGeom, darkMat);
+    pump.position.set(0, -0.07, -0.15);
+    this.secondaryMesh.add(pump);
+
+    // Pistol grip
+    const gripGeom = new THREE.BoxGeometry(0.055, 0.14, 0.06);
+    const grip = new THREE.Mesh(gripGeom, darkMat);
+    grip.position.set(0, -0.12, 0.14);
+    grip.rotation.x = -Math.PI / 7;
+    this.secondaryMesh.add(grip);
+
+    // Neon Trim Detail
+    const trimGeom = new THREE.BoxGeometry(0.124, 0.015, 0.2);
+    const trimMat = new THREE.MeshBasicMaterial({ color: trimColor });
+    const trim = new THREE.Mesh(trimGeom, trimMat);
+    trim.position.set(0, 0.08, 0);
+    this.secondaryMesh.add(trim);
+  }
+
+  buildAssault(team) {
+    const weaponNoise = this.generateWeaponNoiseTexture();
+    const color = team === 'engineers' ? 0xff5500 : 0x1a2d42;
+    const trimColor = team === 'engineers' ? 0xffcc00 : 0x00f0ff;
+
+    // Assault Frame (Long box)
+    const bodyGeom = new THREE.BoxGeometry(0.06, 0.12, 0.52);
+    const bodyMat = new THREE.MeshStandardMaterial({ 
+      color: color, 
+      roughness: 0.4,
+      bumpMap: weaponNoise,
+      bumpScale: 0.005
+    });
+    const body = new THREE.Mesh(bodyGeom, bodyMat);
+    body.position.set(0, 0, 0);
+    this.secondaryMesh.add(body);
+
+    // Long thin barrel
+    const barrelGeom = new THREE.CylinderGeometry(0.015, 0.015, 0.38, 8);
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x777777, metalness: 0.7, roughness: 0.4 });
+    const barrel = new THREE.Mesh(barrelGeom, metalMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.02, -0.38);
+    this.secondaryMesh.add(barrel);
+
+    // Curved magazine (clip)
+    const clipGeom = new THREE.BoxGeometry(0.04, 0.18, 0.08);
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
+    const clip = new THREE.Mesh(clipGeom, darkMat);
+    clip.position.set(0, -0.12, -0.08);
+    clip.rotation.x = Math.PI / 8; // angled forward curves
+    this.secondaryMesh.add(clip);
+
+    // Rear Stock (Angled frame extending backward)
+    const stockGeom = new THREE.BoxGeometry(0.05, 0.1, 0.22);
+    const stock = new THREE.Mesh(stockGeom, bodyMat);
+    stock.position.set(0, -0.02, 0.32);
+    this.secondaryMesh.add(stock);
+
+    // Scope sight on top (high tech cylinder)
+    const scopeGeom = new THREE.CylinderGeometry(0.01, 0.01, 0.18, 6);
+    const scopeMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.6 });
+    const scope = new THREE.Mesh(scopeGeom, scopeMat);
+    scope.rotation.x = Math.PI / 2;
+    scope.position.set(0, 0.08, 0.02);
+    this.secondaryMesh.add(scope);
+
+    // Scope glow dot at front
+    const glowGeom = new THREE.SphereGeometry(0.008, 5, 5);
+    const glowMat = new THREE.MeshBasicMaterial({ color: trimColor });
+    const glow = new THREE.Mesh(glowGeom, glowMat);
+    glow.position.set(0, 0.08, -0.07);
+    this.secondaryMesh.add(glow);
+
+    // Grip
+    const gripGeom = new THREE.BoxGeometry(0.045, 0.12, 0.05);
+    const grip = new THREE.Mesh(gripGeom, darkMat);
+    grip.position.set(0, -0.1, 0.18);
+    grip.rotation.x = -Math.PI / 8;
+    this.secondaryMesh.add(grip);
+  }
+
+  buildSMG(team) {
+    const weaponNoise = this.generateWeaponNoiseTexture();
+    const color = team === 'engineers' ? 0xff5500 : 0x1a2d42;
+    const trimColor = team === 'engineers' ? 0xffcc00 : 0x00f0ff;
+
+    // Compact SMG Frame
+    const bodyGeom = new THREE.BoxGeometry(0.07, 0.13, 0.36);
+    const bodyMat = new THREE.MeshStandardMaterial({ 
+      color: color, 
+      roughness: 0.45,
+      bumpMap: weaponNoise,
+      bumpScale: 0.005
+    });
+    const body = new THREE.Mesh(bodyGeom, bodyMat);
+    body.position.set(0, 0, 0);
+    this.secondaryMesh.add(body);
+
+    // Compact barrel with muzzle shroud (short cylinder)
+    const barrelGeom = new THREE.CylinderGeometry(0.02, 0.02, 0.18, 8);
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.7, roughness: 0.4 });
+    const barrel = new THREE.Mesh(barrelGeom, metalMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.02, -0.22);
+    this.secondaryMesh.add(barrel);
+
+    // Straight clip pointing straight down
+    const clipGeom = new THREE.BoxGeometry(0.038, 0.22, 0.05);
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.85 });
+    const clip = new THREE.Mesh(clipGeom, darkMat);
+    clip.position.set(0, -0.16, -0.04);
+    this.secondaryMesh.add(clip);
+
+    // Neon glow line along side
+    const stripeGeom = new THREE.BoxGeometry(0.074, 0.012, 0.24);
+    const glowMat = new THREE.MeshBasicMaterial({ color: trimColor });
+    const stripe = new THREE.Mesh(stripeGeom, glowMat);
+    stripe.position.set(0, 0.03, 0);
+    this.secondaryMesh.add(stripe);
+
+    // Grip
+    const gripGeom = new THREE.BoxGeometry(0.045, 0.12, 0.05);
+    const grip = new THREE.Mesh(gripGeom, darkMat);
+    grip.position.set(0, -0.11, 0.1);
+    grip.rotation.x = -Math.PI / 9;
+    this.secondaryMesh.add(grip);
   }
 
   // 3D Model: Foam Pool Noodle Stick (Slot 2 Melee)
@@ -357,24 +587,25 @@ export class WeaponsSystem {
 
   // Fire currently active weapon slot
   shoot() {
-    // Slot 1: Blaster
+    const now = Date.now();
+
+    // Slot 1: Primary Blaster
     if (this.activeSlot === 1) {
       if (this.isReloading || this.isShooting) return null;
 
       // Dry fire automatic reload trigger
-      if (this.clipAmmo <= 0) {
-        if (this.reserveAmmo > 0) {
+      if (this.primaryClip <= 0) {
+        if (this.primaryReserve > 0) {
           this.reload();
         }
         return null;
       }
 
-      const now = Date.now();
-      if (now - this.lastFireTime < this.fireRate) return null;
+      if (now - this.lastFireTime < this.primaryFireRate) return null;
       this.lastFireTime = now;
 
       this.isShooting = true;
-      this.clipAmmo--;
+      this.primaryClip--;
       this.updateHUD();
 
       audio.playShoot();
@@ -386,7 +617,7 @@ export class WeaponsSystem {
 
       this.muzzleFlash.material.opacity = 1.0;
       setTimeout(() => {
-        this.muzzleFlash.material.opacity = 0;
+        if (this.muzzleFlash) this.muzzleFlash.material.opacity = 0;
         this.isShooting = false;
       }, 45);
 
@@ -399,7 +630,7 @@ export class WeaponsSystem {
       this.ejectShellCasing();
 
       // Auto-reload immediately after the last bullet gets empty
-      if (this.clipAmmo === 0 && this.reserveAmmo > 0) {
+      if (this.primaryClip === 0 && this.primaryReserve > 0) {
         setTimeout(() => {
           this.reload();
         }, 150);
@@ -412,10 +643,69 @@ export class WeaponsSystem {
       };
     }
 
-    // Slot 2: Melee Foam Noodle Stick
+    // Slot 2: Secondary Weapon (Shotgun / Assault / SMG)
     if (this.activeSlot === 2) {
+      if (this.isReloading || this.isShooting) return null;
+
+      // Dry fire automatic reload trigger
+      if (this.secondaryClip <= 0) {
+        if (this.secondaryReserve > 0) {
+          this.reload();
+        }
+        return null;
+      }
+
+      if (now - this.lastFireTime < this.secondaryFireRate) return null;
+      this.lastFireTime = now;
+
+      this.isShooting = true;
+      this.secondaryClip--;
+      this.updateHUD();
+
+      audio.playShoot();
+
+      // Recoil (Shotgun has much higher recoil)
+      if (this.secondaryWeaponType === 'shotgun') {
+        this.currentPos.z += 0.26;
+        this.currentPos.y += 0.08;
+        this.currentRot.x += 0.55;
+      } else {
+        this.currentPos.z += 0.1;
+        this.currentPos.y += 0.02;
+        this.currentRot.x += 0.2;
+      }
+
+      this.muzzleFlash.material.opacity = 1.0;
+      setTimeout(() => {
+        if (this.muzzleFlash) this.muzzleFlash.material.opacity = 0;
+        this.isShooting = false;
+      }, 45);
+
+      const origin = new THREE.Vector3();
+      const dir = new THREE.Vector3();
+      this.camera.getWorldPosition(origin);
+      this.camera.getWorldDirection(dir);
+      origin.addScaledVector(dir, 0.7);
+
+      this.ejectShellCasing();
+
+      // Auto-reload immediately after the last bullet gets empty
+      if (this.secondaryClip === 0 && this.secondaryReserve > 0) {
+        setTimeout(() => {
+          this.reload();
+        }, 150);
+      }
+
+      return {
+        type: this.secondaryWeaponType, // 'shotgun', 'assault', 'smg'
+        origin: { x: origin.x, y: origin.y, z: origin.z },
+        dir: { x: dir.x, y: dir.y, z: dir.z }
+      };
+    }
+
+    // Slot 3: Melee Foam Noodle Stick
+    if (this.activeSlot === 3) {
       if (this.isSwinging) return null;
-      const now = Date.now();
       if (now - this.lastFireTime < 450) return null; // melee speed
       this.lastFireTime = now;
 
@@ -426,10 +716,9 @@ export class WeaponsSystem {
       return { type: 'melee' };
     }
 
-    // Slot 3: Tossable Water Balloon
-    if (this.activeSlot === 3) {
+    // Slot 4: Tossable Water Balloon
+    if (this.activeSlot === 4) {
       if (this.balloonsRemaining <= 0 || this.isShooting) return null;
-      const now = Date.now();
       if (now - this.lastFireTime < 600) return null; // throw speed
       this.lastFireTime = now;
 
@@ -522,14 +811,20 @@ export class WeaponsSystem {
     shellAnimate();
   }
 
-  // Trigger reloading sequence
+  // Trigger reloading sequence for active slot blasters (Slot 1 or Slot 2)
   reload() {
-    if (this.activeSlot !== 1) return; // only blasters reload
-    if (this.isReloading || this.clipAmmo === this.maxClip || this.reserveAmmo <= 0) return;
+    if (this.activeSlot !== 1 && this.activeSlot !== 2) return; // only blasters reload
+    
+    const isPrimary = (this.activeSlot === 1);
+    const clip = isPrimary ? this.primaryClip : this.secondaryClip;
+    const maxClip = isPrimary ? this.primaryMaxClip : this.secondaryMaxClip;
+    const reserve = isPrimary ? this.primaryReserve : this.secondaryReserve;
+
+    if (this.isReloading || clip === maxClip || reserve <= 0) return;
 
     this.isReloading = true;
     const prompt = document.getElementById('reload-prompt');
-    prompt.classList.remove('active');
+    if (prompt) prompt.classList.remove('active');
 
     // Drop gun downwards out of view
     this.currentPos.y = -0.9;
@@ -541,10 +836,16 @@ export class WeaponsSystem {
     }, 600);
 
     setTimeout(() => {
-      const needed = this.maxClip - this.clipAmmo;
-      const transferred = Math.min(needed, this.reserveAmmo);
-      this.clipAmmo += transferred;
-      this.reserveAmmo -= transferred;
+      const needed = maxClip - clip;
+      const transferred = Math.min(needed, reserve);
+      
+      if (isPrimary) {
+        this.primaryClip += transferred;
+        this.primaryReserve -= transferred;
+      } else {
+        this.secondaryClip += transferred;
+        this.secondaryReserve -= transferred;
+      }
 
       this.isReloading = false;
       this.updateHUD();
@@ -554,13 +855,15 @@ export class WeaponsSystem {
   updateHUD() {
     const names = {
       1: this.currentTeam === 'engineers' ? 'ENG MODULAR-BLASTER' : 'MGR RAIL-BLASTER',
-      2: 'FOAM POOL NOODLE',
-      3: 'WATER BALLOON'
+      2: this.secondaryWeaponType === 'shotgun' ? 'NERF SHOTGUN (5-SHOT)' : (this.secondaryWeaponType === 'assault' ? 'NERF ASSAULT-RIFLE (20-RD)' : 'NERF SMG (30-RD)'),
+      3: 'FOAM POOL NOODLE',
+      4: 'WATER BALLOON'
     };
-    document.getElementById('hud-weapon-name').innerText = names[this.activeSlot] || 'BLASTER';
+    const nameEl = document.getElementById('hud-weapon-name');
+    if (nameEl) nameEl.innerText = names[this.activeSlot] || 'BLASTER';
 
     // Highlight slots
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= 4; i++) {
       const card = document.getElementById(`weapon-slot-${i}`);
       if (card) {
         if (this.activeSlot === i) {
@@ -576,38 +879,66 @@ export class WeaponsSystem {
     const ticksContainer = document.getElementById('ammo-dart-ticks');
     const reloadPrompt = document.getElementById('reload-prompt');
 
+    if (!clipVal || !reserveVal) return;
+
     if (this.activeSlot === 1) {
-      clipVal.innerText = this.clipAmmo;
-      reserveVal.innerText = this.reserveAmmo;
+      clipVal.innerText = this.primaryClip;
+      reserveVal.innerText = this.primaryReserve;
       
       // Highlight reloading prompt if empty
-      if (this.clipAmmo === 0 && this.reserveAmmo > 0 && !this.isReloading) {
-        reloadPrompt.classList.add('active');
+      if (this.primaryClip === 0 && this.primaryReserve > 0 && !this.isReloading) {
+        if (reloadPrompt) reloadPrompt.classList.add('active');
       } else {
-        reloadPrompt.classList.remove('active');
+        if (reloadPrompt) reloadPrompt.classList.remove('active');
       }
 
       // Populate visual dart tick marks
-      ticksContainer.style.display = 'flex';
-      ticksContainer.innerHTML = '';
-      for (let i = 0; i < this.maxClip; i++) {
-        const tick = document.createElement('div');
-        tick.classList.add('dart-tick');
-        if (i >= this.clipAmmo) {
-          tick.classList.add('spent');
+      if (ticksContainer) {
+        ticksContainer.style.display = 'flex';
+        ticksContainer.innerHTML = '';
+        for (let i = 0; i < this.primaryMaxClip; i++) {
+          const tick = document.createElement('div');
+          tick.classList.add('dart-tick');
+          if (i >= this.primaryClip) {
+            tick.classList.add('spent');
+          }
+          ticksContainer.appendChild(tick);
         }
-        ticksContainer.appendChild(tick);
       }
     } else if (this.activeSlot === 2) {
+      clipVal.innerText = this.secondaryClip;
+      reserveVal.innerText = this.secondaryReserve;
+      
+      // Highlight reloading prompt if empty
+      if (this.secondaryClip === 0 && this.secondaryReserve > 0 && !this.isReloading) {
+        if (reloadPrompt) reloadPrompt.classList.add('active');
+      } else {
+        if (reloadPrompt) reloadPrompt.classList.remove('active');
+      }
+
+      // Populate visual dart tick marks
+      if (ticksContainer) {
+        ticksContainer.style.display = 'flex';
+        ticksContainer.innerHTML = '';
+        for (let i = 0; i < this.secondaryMaxClip; i++) {
+          const tick = document.createElement('div');
+          tick.classList.add('dart-tick');
+          if (i >= this.secondaryClip) {
+            tick.classList.add('spent');
+          }
+          ticksContainer.appendChild(tick);
+        }
+      }
+    } else if (this.activeSlot === 3) {
       clipVal.innerText = '∞';
       reserveVal.innerText = 'MELEE';
-      reloadPrompt.classList.remove('active');
-      ticksContainer.style.display = 'none';
-    } else if (this.activeSlot === 3) {
+      if (reloadPrompt) reloadPrompt.classList.remove('active');
+      if (ticksContainer) ticksContainer.style.display = 'none';
+    } else if (this.activeSlot === 4) {
       clipVal.innerText = this.balloonsRemaining;
       reserveVal.innerText = 'BALLOONS';
-      reloadPrompt.classList.remove('active');
-      ticksContainer.style.display = 'none';
+      if (reloadPrompt) reloadPrompt.classList.remove('active');
+      if (ticksContainer) ticksContainer.style.display = 'none';
     }
   }
 
@@ -648,7 +979,7 @@ export class WeaponsSystem {
     }
 
     // 3.5. Update stick melee swinging animation (Asymmetric high-impact slash)
-    if (this.stickMesh && this.activeSlot === 2) {
+    if (this.stickMesh && this.activeSlot === 3) {
       if (this.isSwinging) {
         this.swingProgress += dt * 4.2; // total duration ~ 0.24 seconds
         if (this.swingProgress >= 1.0) {

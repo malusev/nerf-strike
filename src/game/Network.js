@@ -128,13 +128,15 @@ export class NetworkManager {
         const rWeaponGroup = remote.mesh.getObjectByName('weaponGroup');
         if (rWeaponGroup) {
           const rGun = rWeaponGroup.getObjectByName('replicaGun');
+          const rSec = rWeaponGroup.getObjectByName('replicaSecondary');
           const rStick = rWeaponGroup.getObjectByName('replicaStick');
           const rBalloon = rWeaponGroup.getObjectByName('replicaBalloon');
           const slot = state.activeSlot || 1;
           
           if (rGun) rGun.visible = (slot === 1);
-          if (rStick) rStick.visible = (slot === 2);
-          if (rBalloon) rBalloon.visible = (slot === 3);
+          if (rSec) rSec.visible = (slot === 2);
+          if (rStick) rStick.visible = (slot === 3);
+          if (rBalloon) rBalloon.visible = (slot === 4);
         }
       }
 
@@ -295,7 +297,9 @@ export class NetworkManager {
 
     // 15. Local Ammo Refilled
     this.socket.on('ammoBonus', (data) => {
-      this.game.weapons.reserveAmmo = Math.min(20, this.game.weapons.reserveAmmo + data.ammo);
+      // Refill primary reserve ammo only (Weapon 1)
+      this.game.weapons.primaryReserve = Math.min(20, this.game.weapons.primaryReserve + data.ammo);
+
       this.game.weapons.balloonsRemaining = Math.min(2, this.game.weapons.balloonsRemaining + data.balloons);
       this.game.weapons.updateHUD();
       this.game.weapons.updateMeshVisibilities();
@@ -347,7 +351,7 @@ export class NetworkManager {
       }
       
       this.game.playerTeam = data.team;
-      this.game.weapons.setTeamWeapon(data.team);
+      this.game.weapons.setTeamWeapon(data.team, data.secondaryWeapon);
       
       // Respawn locally to the server's approved coordinates
       if (this.game.player) {
@@ -375,13 +379,13 @@ export class NetworkManager {
       // Smoothly reset UI steps back to Step 1 so player can choose the balanced team
       const step1 = document.getElementById('lobby-step-1');
       const step2 = document.getElementById('lobby-step-2');
-      if (step1 && step2) {
-        step1.classList.add('active');
-        step2.classList.remove('active');
-        const lobbyContainer = document.querySelector('.lobby-container');
-        if (lobbyContainer) {
-          lobbyContainer.classList.remove('theme-engineers', 'theme-managers');
-        }
+      const step3 = document.getElementById('lobby-step-3');
+      if (step1) step1.classList.add('active');
+      if (step2) step2.classList.remove('active');
+      if (step3) step3.classList.remove('active');
+      const lobbyContainer = document.querySelector('.lobby-container');
+      if (lobbyContainer) {
+        lobbyContainer.classList.remove('theme-engineers', 'theme-managers');
       }
     });
 
@@ -484,9 +488,11 @@ export class NetworkManager {
         const step0 = document.getElementById('lobby-step-0');
         const step1 = document.getElementById('lobby-step-1');
         const step2 = document.getElementById('lobby-step-2');
+        const step3 = document.getElementById('lobby-step-3');
         if (step0) step0.classList.add('active');
         if (step1) step1.classList.remove('active');
         if (step2) step2.classList.remove('active');
+        if (step3) step3.classList.remove('active');
       }
 
       const hud = document.getElementById('hud');
@@ -538,8 +544,8 @@ export class NetworkManager {
   }
 
   // Choose a team and register username
-  joinMatch(name, team, shape) {
-    this.socket.emit('joinTeam', { name, team, shape });
+  joinMatch(name, team, shape, secondaryWeapon) {
+    this.socket.emit('joinTeam', { name, team, shape, secondaryWeapon });
   }
 
   // Tell the server we performed an action
@@ -1116,7 +1122,16 @@ export class NetworkManager {
     gun.position.z = -0.14;
     weaponGroup.add(gun);
 
-    // B. Stick replica
+    // B. Secondary replica
+    const secGeom = new THREE.BoxGeometry(0.05, 0.07, 0.32);
+    const secMat = new THREE.MeshStandardMaterial({ color: state.team === 'engineers' ? 0xffbb00 : 0x00ffff });
+    const secondary = new THREE.Mesh(secGeom, secMat);
+    secondary.name = 'replicaSecondary';
+    secondary.position.z = -0.16;
+    secondary.visible = false;
+    weaponGroup.add(secondary);
+
+    // C. Stick replica
     const stickGeom = new THREE.CylinderGeometry(0.016, 0.016, 0.32, 6);
     const stickMat = new THREE.MeshStandardMaterial({ color: 0x33bbff });
     const stick = new THREE.Mesh(stickGeom, stickMat);
@@ -1126,7 +1141,7 @@ export class NetworkManager {
     stick.visible = false;
     weaponGroup.add(stick);
 
-    // C. Balloon replica
+    // D. Balloon replica
     const balloonGeom = new THREE.SphereGeometry(0.045, 6, 6);
     const balloonMat = new THREE.MeshStandardMaterial({ color: 0x00aaff });
     const balloon = new THREE.Mesh(balloonGeom, balloonMat);
