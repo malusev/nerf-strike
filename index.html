@@ -170,7 +170,41 @@
           </div>
           <div class="shape-join-block">
             <button id="shape-back-btn" class="back-btn">← BACK TO TEAMS</button>
-            <button id="shape-confirm-btn" class="confirm-btn">ENTER BATTLE</button>
+            <button id="shape-confirm-btn" class="confirm-btn">CONTINUE TO WEAPONS →</button>
+          </div>
+        </div>
+
+        <!-- Step 3: Secondary Weapon Selection Deck -->
+        <div id="lobby-step-3" class="lobby-step">
+          <div class="shape-setup">
+            <label class="shape-label">SELECT YOUR SECONDARY WEAPON</label>
+            <div class="shape-options">
+              <div class="shape-card active" data-weapon="shotgun">
+                <div class="shape-icon">💥</div>
+                <div class="shape-info">
+                  <div class="shape-name">SHOTGUN (CQB)</div>
+                  <div class="shape-desc">Short range, shoots 5 spread darts. 5 shots.</div>
+                </div>
+              </div>
+              <div class="shape-card" data-weapon="assault">
+                <div class="shape-icon">🎯</div>
+                <div class="shape-info">
+                  <div class="shape-name">ASSAULT RIFLE</div>
+                  <div class="shape-desc">Long range, faster nerf darts. 20 rounds.</div>
+                </div>
+              </div>
+              <div class="shape-card" data-weapon="smg">
+                <div class="shape-icon">🔫</div>
+                <div class="shape-info">
+                  <div class="shape-name">SMG RAPID-FIRE</div>
+                  <div class="shape-desc">Medium range, normal speed. 30 rounds.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="shape-join-block">
+            <button id="weapon-back-btn" class="back-btn">← BACK TO BODY</button>
+            <button id="weapon-confirm-btn" class="confirm-btn">ENTER BATTLE</button>
           </div>
         </div>
 
@@ -258,10 +292,14 @@
         </div>
         <div class="weapon-slot" id="weapon-slot-2">
           <div class="slot-num">2</div>
-          <div class="slot-label">STICK</div>
+          <div class="slot-label">SECONDARY</div>
         </div>
         <div class="weapon-slot" id="weapon-slot-3">
           <div class="slot-num">3</div>
+          <div class="slot-label">STICK</div>
+        </div>
+        <div class="weapon-slot" id="weapon-slot-4">
+          <div class="slot-num">4</div>
           <div class="slot-label">BALLOON</div>
         </div>
       </div>

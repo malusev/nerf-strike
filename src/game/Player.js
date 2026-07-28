@@ -198,11 +198,17 @@ export class PlayerController {
     if (this.isDead) return;
     this.health = Math.max(this.health - amount, 0);
 
+    // Update health DOM immediately to prevent client-prediction UI desync
+    const bar = document.getElementById('health-bar');
+    if (bar) bar.style.width = this.health + '%';
+    const val = document.getElementById('health-value');
+    if (val) val.innerText = this.health;
+
     // Dynamic red damage vignette flash
     const vignette = document.getElementById('damage-vignette');
-    vignette.classList.add('active');
+    if (vignette) vignette.classList.add('active');
     setTimeout(() => {
-      vignette.classList.remove('active');
+      if (vignette) vignette.classList.remove('active');
     }, 150);
 
     if (this.health <= 0) {
