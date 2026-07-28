@@ -14,10 +14,12 @@ function initAudio() {
 let selectedTeam = null;
 let selectedShape = 'titan';
 let selectedMap = 'snow';
+let selectedSecondary = 'shotgun';
 
 const lobbyStep0 = document.getElementById('lobby-step-0');
 const lobbyStep1 = document.getElementById('lobby-step-1');
 const lobbyStep2 = document.getElementById('lobby-step-2');
+const lobbyStep3 = document.getElementById('lobby-step-3');
 const lobbyContainer = document.querySelector('.lobby-container');
 
 const mapCards = document.querySelectorAll('.map-card');
@@ -122,24 +124,63 @@ if (shapeBackBtn) {
   });
 }
 
-// Bind confirm join button (Step 2 ENTER BATTLE)
+// Bind weapon back/confirm buttons
+const weaponBackBtn = document.getElementById('weapon-back-btn');
+const weaponConfirmBtn = document.getElementById('weapon-confirm-btn');
+
+// Bind confirm shape button (Step 2 to Step 3)
 if (shapeConfirmBtn) {
   shapeConfirmBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!selectedTeam) return;
     
+    // Go to step 3
+    if (lobbyStep2 && lobbyStep3) {
+      lobbyStep2.classList.remove('active');
+      lobbyStep3.classList.add('active');
+    }
+  });
+}
+
+// Bind back button (Step 3 to Step 2)
+if (weaponBackBtn) {
+  weaponBackBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (lobbyStep2 && lobbyStep3) {
+      lobbyStep3.classList.remove('active');
+      lobbyStep2.classList.add('active');
+    }
+  });
+}
+
+// Bind weapon confirm button (Step 3 ENTER BATTLE)
+if (weaponConfirmBtn) {
+  weaponConfirmBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!selectedTeam) return;
+
     const name = usernameInput.value.trim() || (selectedTeam === 'engineers' ? 'Engineer' : 'Manager');
-    game.network.joinMatch(name, selectedTeam, selectedShape);
+    game.network.joinMatch(name, selectedTeam, selectedShape, selectedSecondary);
   });
 }
 
 // Shape selector card tracking
-const shapeCards = document.querySelectorAll('.shape-card');
+const shapeCards = document.querySelectorAll('#lobby-step-2 .shape-card');
 shapeCards.forEach(card => {
   card.addEventListener('click', () => {
     shapeCards.forEach(c => c.classList.remove('active'));
     card.classList.add('active');
     selectedShape = card.getAttribute('data-shape') || 'titan';
+  });
+});
+
+// Weapon selector card tracking
+const weaponCards = document.querySelectorAll('#lobby-step-3 .shape-card');
+weaponCards.forEach(card => {
+  card.addEventListener('click', () => {
+    weaponCards.forEach(c => c.classList.remove('active'));
+    card.classList.add('active');
+    selectedSecondary = card.getAttribute('data-weapon') || 'shotgun';
   });
 });
 
@@ -164,6 +205,7 @@ if (btnSwitchLobby) {
     if (lobbyStep0) lobbyStep0.classList.add('active');
     if (lobbyStep1) lobbyStep1.classList.remove('active');
     if (lobbyStep2) lobbyStep2.classList.remove('active');
+    if (lobbyStep3) lobbyStep3.classList.remove('active');
   });
 }
 

@@ -423,8 +423,8 @@ function endRound(winner, reason) {
 
 // Detonates a water balloon projectile
 function detonateBalloon(balloon) {
-  const radius = 5.0; // 5 units explosion range
-  const maxDamage = 45;
+  const radius = 7.5; // Increased splash radius to 7.5 units
+  const maxDamage = 65; // Increased splash damage to 65 max
 
   io.emit('balloonExplode', {
     x: balloon.x,
@@ -515,7 +515,8 @@ function gamePhysicsTick() {
       // Generous hitbox (radius 0.9, height -0.2 to 2.2) to ensure hits register reliably
       if (horizontalDistSq < 0.81 && dart.y >= p.y - 0.2 && dart.y <= p.y + 2.2) {
         playerHit = true;
-        p.health = Math.max(p.health - DART_DAMAGE, 0);
+        const damage = dart.damage !== undefined ? dart.damage : DART_DAMAGE;
+        p.health = Math.max(p.health - damage, 0);
         
         io.emit('dartHit', {
           x: dart.x, y: dart.y, z: dart.z,
@@ -791,6 +792,7 @@ io.on('connection', (socket) => {
     p.name = data.name.trim().substring(0, 12) || 'Employee';
     p.team = data.team;
     p.shape = data.shape || 'titan'; // Store shape selection
+    p.secondaryWeapon = data.secondaryWeapon || 'smg'; // Store secondary weapon selection
     
     const spawn = getSpawnPoint(p.team);
     p.x = spawn.x;
@@ -803,10 +805,10 @@ io.on('connection', (socket) => {
     p.activeSlot = 1;
     p.reserveAmmo = 20;
 
-    console.log(`[TEAM JOIN] ${p.name} joined team ${p.team} (shape: ${p.shape})`);
+    console.log(`[TEAM JOIN] ${p.name} joined team ${p.team} (shape: ${p.shape}, secondary: ${p.secondaryWeapon})`);
 
     // Let the specific joining client know they are approved
-    socket.emit('joinApproved', { team: p.team, shape: p.shape, x: p.x, y: p.y, z: p.z });
+    socket.emit('joinApproved', { team: p.team, shape: p.shape, secondaryWeapon: p.secondaryWeapon, x: p.x, y: p.y, z: p.z });
 
     io.emit('playerJoined', {
       player: p,
@@ -871,8 +873,73 @@ io.on('connection', (socket) => {
         team: p.team,
         type: 'balloon'
       });
-    } else {
-      // Standard Nerf Dart
+    } else if (data.type === 'shotgun') {
+      // Shotgun shoots 5 darts spread across with short range (20% wider spread = 0.102)
+      const speed = 35.0;
+      const spreadStrength = 0.102;
+
+      for (let i = 0; i < 5; i++) {
+        // Add random spread noise to direction vector
+        const dx = data.dir.x + (Math.random() - 0.5) * spreadStrength;
+        const dy = data.dir.y + (Math.random() - 0.5) * spreadStrength;
+        const dz = data.dir.z + (Math.random() - 0.5) * spreadStrength;
+
+        // Re-normalize direction vector
+        const len = Math.sqrt(dx*dx + dy*dy + dz*dz);
+        const nx = dx / len;
+        const ny = dy / len;
+        const nz = dz / len;
+
+        const dart = {
+          id: Math.random().toString(36).substr(2, 9),
+          ownerId: socket.id,
+          team: p.team,
+          x: data.origin.x,
+          y: data.origin.y,
+          z: data.origin.z,
+          vx: nx * speed,
+          vy: ny * speed,
+          vz: nz * speed,
+          life: 0.45, // Short range (only lives for 0.45 seconds)
+          damage: 20 // Each pellet deals 20 damage
+        };
+        darts.push(dart);
+      }
+
+      socket.broadcast.emit('playerShot', {
+        shooterId: socket.id,
+        origin: data.origin,
+        dir: data.dir,
+        team: p.team,
+        type: 'shotgun'
+      });
+    } else if (data.type === 'assault') {
+      // Long range assault gun has faster nerf darts (20% faster: 55 * 1.2 = 66.0, higher damage = 30, longer range = 7.0)
+      const speed = 66.0; // 20% faster darts
+      const dart = {
+        id: Math.random().toString(36).substr(2, 9),
+        ownerId: socket.id,
+        team: p.team,
+        x: data.origin.x,
+        y: data.origin.y,
+        z: data.origin.z,
+        vx: data.dir.x * speed,
+        vy: data.dir.y * speed,
+        vz: data.dir.z * speed,
+        life: 7.0, // Longer range (7.0 seconds duration)
+        damage: 30 // Increased damage from 20 to 30
+      };
+      darts.push(dart);
+
+      socket.broadcast.emit('playerShot', {
+        shooterId: socket.id,
+        origin: data.origin,
+        dir: data.dir,
+        team: p.team,
+        type: 'assault'
+      });
+    } else if (data.type === 'smg') {
+      // Medium range SMG shoots at normal speed
       const speed = 40.0;
       const dart = {
         id: Math.random().toString(36).substr(2, 9),
@@ -884,7 +951,33 @@ io.on('connection', (socket) => {
         vx: data.dir.x * speed,
         vy: data.dir.y * speed,
         vz: data.dir.z * speed,
-        life: 5.0
+        life: 4.5,
+        damage: 20
+      };
+      darts.push(dart);
+
+      socket.broadcast.emit('playerShot', {
+        shooterId: socket.id,
+        origin: data.origin,
+        dir: data.dir,
+        team: p.team,
+        type: 'smg'
+      });
+    } else {
+      // Standard Nerf Dart (Type 'dart')
+      const speed = 40.0;
+      const dart = {
+        id: Math.random().toString(36).substr(2, 9),
+        ownerId: socket.id,
+        team: p.team,
+        x: data.origin.x,
+        y: data.origin.y,
+        z: data.origin.z,
+        vx: data.dir.x * speed,
+        vy: data.dir.y * speed,
+        vz: data.dir.z * speed,
+        life: 5.0,
+        damage: 20
       };
       darts.push(dart);
 
